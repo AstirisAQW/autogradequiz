@@ -13,16 +13,14 @@ import { FormField, SelectInput, TextInput } from "@/components/ui/Field";
 import { UsersIcon, WarningIcon } from "@/components/ui/Icons";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage } from "@/lib/api";
-import { parseRosterCsv } from "@/lib/rosterCsv";
+import { getErrorMessage } from "@/lib/domain/format";
 import {
-  deleteStudent,
+  filterAndSortStudents,
   generateUniqueStudentCode,
-  getRoster,
-  importStudents,
-  type ClassWithCount,
-  type Student,
-} from "@/lib/workspace";
+} from "@/lib/domain/rosterRules";
+import type { ClassWithCount, Student } from "@/lib/domain/schema";
+import { parseRosterCsv } from "@/lib/features/roster/rosterCsv";
+import { workspaceStore } from "@/lib/features/workspace";
 
 type SortBy = "lastName" | "firstName" | "studentCode";
 
@@ -48,23 +46,26 @@ export default function StudentsPage() {
   const [deleting, setDeleting] = useState(false);
   const [importingCsv, setImportingCsv] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const appliedInitialClassRef = useRef(false);
 
-  const loadStudentsPage = useCallback(async () => {
+  const loadStudentsPage = useCallback(() => {
     setLoading(true);
     setLoadError(null);
-    let initialClass = "";
     try {
-      const params = new URLSearchParams(window.location.search);
-      initialClass = params.get("class_id") ?? "";
-    } catch {
-      initialClass = "";
-    }
-    try {
-      const roster = await getRoster();
+      const roster = workspaceStore.getRoster();
       setStudents(roster.students);
       setClasses(roster.classes);
-      if (initialClass && roster.classes.some((c) => c.id === initialClass)) {
-        setClassFilterId(initialClass);
+      if (!appliedInitialClassRef.current) {
+        appliedInitialClassRef.current = true;
+        try {
+          const initialClass =
+            new URLSearchParams(window.location.search).get("class_id") ?? "";
+          if (initialClass && roster.classes.some((c) => c.id === initialClass)) {
+            setClassFilterId(initialClass);
+          }
+        } catch {
+          // ignore malformed search
+        }
       }
     } catch (err) {
       setLoadError(getErrorMessage(err, "Could not load students."));
@@ -76,7 +77,7 @@ export default function StudentsPage() {
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
-      if (active) void loadStudentsPage();
+      if (active) loadStudentsPage();
     });
     return () => {
       active = false;
@@ -93,41 +94,15 @@ export default function StudentsPage() {
     [classes],
   );
 
-  const filteredStudents = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return students
-      .filter((stu) => {
-        if (classFilterId === "unassigned") {
-          if (stu.classIds.length > 0) return false;
-        } else if (classFilterId !== "all") {
-          if (!stu.classIds.includes(classFilterId)) return false;
-        }
-        if (!q) return true;
-        return (
-          stu.firstName.toLowerCase().includes(q) ||
-          stu.lastName.toLowerCase().includes(q) ||
-          stu.studentCode.toLowerCase().includes(q) ||
-          stu.externalRef.toLowerCase().includes(q)
-        );
-      })
-      .sort(
-        (a, b) =>
-          a[sortBy].localeCompare(b[sortBy], undefined, {
-            numeric: true,
-            sensitivity: "base",
-          }) ||
-          a.lastName.localeCompare(b.lastName, undefined, {
-            sensitivity: "base",
-          }) ||
-          a.firstName.localeCompare(b.firstName, undefined, {
-            sensitivity: "base",
-          }) ||
-          a.studentCode.localeCompare(b.studentCode, undefined, {
-            numeric: true,
-            sensitivity: "base",
-          }),
-      );
-  }, [students, classFilterId, search, sortBy]);
+  const filteredStudents = useMemo(
+    () =>
+      filterAndSortStudents(students, {
+        search,
+        sortBy,
+        classFilterId,
+      }),
+    [students, classFilterId, search, sortBy],
+  );
 
   function openNewDrawer() {
     setEditing(null);
@@ -142,14 +117,14 @@ export default function StudentsPage() {
     setDrawerOpen(true);
   }
 
-  async function handleConfirmDelete() {
+  function handleConfirmDelete() {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
       const fullName = `${deleteTarget.lastName}, ${deleteTarget.firstName}`;
-      await deleteStudent(deleteTarget.id);
+      workspaceStore.deleteStudent(deleteTarget.id);
       setDeleteTarget(null);
-      await loadStudentsPage();
+      loadStudentsPage();
       pushToast(`Deleted student "${fullName}".`, "success");
     } catch (err) {
       pushToast(getErrorMessage(err, "Could not delete student."), "error");
@@ -175,9 +150,9 @@ export default function StudentsPage() {
         return;
       }
 
-      const result = await importStudents(parsed.rows);
+      const result = workspaceStore.importStudents(parsed.rows);
       const totalSkipped = parsed.skipped + result.skipped;
-      await loadStudentsPage();
+      loadStudentsPage();
       pushToast(
         totalSkipped > 0
           ? `Imported ${result.imported} ${result.imported === 1 ? "student" : "students"} (${totalSkipped} skipped).`
@@ -334,7 +309,7 @@ export default function StudentsPage() {
           icon={<WarningIcon />}
           title="Could not load students"
           description={loadError}
-          nextStep="Make sure the backend is running, then select Try again."
+          nextStep="Try reloading this workspace."
           action={
             <Button variant="primary" onClick={() => void loadStudentsPage()}>
               Try again

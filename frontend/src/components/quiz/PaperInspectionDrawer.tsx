@@ -10,33 +10,33 @@ import {
   GradedSheetOverlay,
 } from "@/components/ui/GradedSheetOverlay";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage } from "@/lib/api";
+import { getErrorMessage } from "@/lib/domain/format";
+import {
+  getAvailableKeyVersions,
+  resolveQuizKeyForVersion,
+} from "@/lib/domain/keyVersion";
+import { computePaperPoints } from "@/lib/domain/rosterRules";
+import {
+  ANSWER_CHOICES,
+  type KeyVersionId,
+  type Paper,
+  type Quiz,
+} from "@/lib/domain/schema";
 import {
   formatPointsValue,
   resolveEffectiveChoice,
   scorePaper,
-} from "@/lib/scoring";
-import { ANSWER_CHOICES } from "@/lib/types";
-import {
-  computePaperPoints,
-  getAvailableKeyVersions,
-  getPaperImageUrl,
-  resolveQuizKeyForVersion,
-  submitReview,
-  type KeyVersionId,
-  type Paper,
-  type Quiz,
-} from "@/lib/workspace";
+} from "@/lib/domain/scoring";
+import { workspaceStore } from "@/lib/features/workspace";
 
 export interface PaperInspectionDrawerProps {
   quiz: Quiz;
   paper: Paper | null;
   points?: { earnedPoints: number; totalPoints: number };
-  imageCacheKey: number;
   regradingId: string | null;
   guardClosing: boolean;
   onRequestRescan: (paper: Paper) => void;
-  onReload: () => Promise<void>;
+  onReload: () => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -44,7 +44,6 @@ export function PaperInspectionDrawer({
   quiz,
   paper,
   points,
-  imageCacheKey,
   regradingId,
   guardClosing,
   onRequestRescan,
@@ -70,7 +69,7 @@ export function PaperInspectionDrawer({
     ? resolveQuizKeyForVersion(quiz, paper.keyVersion)
     : null;
   const viewImageUrl = paper
-    ? getPaperImageUrl(quiz.id, paper.id, "aligned", imageCacheKey)
+    ? workspaceStore.getPaperImageUrl(quiz.id, paper.id) || null
     : null;
   const viewShowKeyVersion =
     availableKeyVersions.length > 1 || Boolean(paper?.keyVersionFlagged);
@@ -88,15 +87,17 @@ export function PaperInspectionDrawer({
     }
   }
 
-  async function handleChangeViewKeyVersion(
+  function handleChangeViewKeyVersion(
     paperId: string,
     nextVersion: KeyVersionId,
   ) {
     if (updatingVersionId !== null) return;
     setUpdatingVersionId(paperId);
     try {
-      await submitReview(quiz.id, paperId, { keyVersion: nextVersion });
-      await onReload();
+      workspaceStore.submitReview(quiz.id, paperId, {
+        keyVersion: nextVersion,
+      });
+      void onReload();
       pushToast("Key version updated and paper rescored.", "success");
     } catch (err) {
       pushToast(getErrorMessage(err, "Could not update key version."), "error");
@@ -105,14 +106,16 @@ export function PaperInspectionDrawer({
     }
   }
 
-  async function handleSaveManualAnswers(targetPaper: Paper) {
+  function handleSaveManualAnswers(targetPaper: Paper) {
     if (savingAnswers || Object.keys(answerDraft).length === 0) return;
     setSavingAnswers(true);
     try {
-      await submitReview(quiz.id, targetPaper.id, { corrections: answerDraft });
+      workspaceStore.submitReview(quiz.id, targetPaper.id, {
+        corrections: answerDraft,
+      });
       setAnswerDraft({});
       setEditingAnswers(false);
-      await onReload();
+      void onReload();
       pushToast("Saved manual answer overrides.", "success");
     } catch (err) {
       pushToast(
@@ -255,7 +258,11 @@ export function PaperInspectionDrawer({
                   variant="secondary"
                   size="sm"
                   disabled={regradingId === paper.id}
-                  onClick={() => onRequestRescan(paper)}
+                  onClick={() => {
+                    setEditingAnswers(false);
+                    setAnswerDraft({});
+                    onRequestRescan(paper);
+                  }}
                 >
                   {regradingId === paper.id ? "Re-scanning..." : "Re-scan"}
                 </Button>
@@ -337,16 +344,18 @@ export function PaperInspectionDrawer({
                   <div className="max-h-[42vh] divide-y divide-[var(--border-hairline)] overflow-y-auto rounded-lg border border-[var(--border-hairline)]">
                     {paper.answers.map((_, idx) => {
                       const qNum = idx + 1;
-                      const currentEff = resolveEffectiveChoice(
+                      const resolvedEff = resolveEffectiveChoice(
                         qNum,
                         paper.answers,
                         paper.flags,
                         paper.corrections,
-                      ).choice;
+                      );
                       const activeChoice =
                         answerDraft[qNum] !== undefined
                           ? answerDraft[qNum]
-                          : currentEff;
+                          : resolvedEff.isUnresolvedFlag
+                            ? null
+                            : resolvedEff.choice;
                       return (
                         <div
                           key={qNum}
@@ -370,7 +379,10 @@ export function PaperInspectionDrawer({
                                   aria-pressed={selected}
                                   onClick={() =>
                                     setAnswerDraft((prev) => {
-                                      if (opt === currentEff) {
+                                      if (
+                                        !resolvedEff.isUnresolvedFlag &&
+                                        opt === resolvedEff.choice
+                                      ) {
                                         if (!(qNum in prev)) return prev;
                                         const next = { ...prev };
                                         delete next[qNum];

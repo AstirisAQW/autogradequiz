@@ -7,15 +7,17 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormField, SelectInput, TextInput } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage } from "@/lib/api";
-import { formatHumanDate } from "@/lib/format";
+import { formatHumanDate, getErrorMessage } from "@/lib/domain/format";
+import type {
+  KeyVersionId,
+  Paper,
+  ReviewQueueItem,
+  Student,
+} from "@/lib/domain/schema";
 import {
-  submitReview,
-  type KeyVersionId,
-  type Paper,
-  type ReviewQueueItem,
-  type Student,
-} from "@/lib/workspace";
+  workspaceStore,
+  type ReviewIdentityUpdate,
+} from "@/lib/features/workspace";
 
 interface ReviewIdentityBarProps {
   paper: ReviewQueueItem;
@@ -88,7 +90,7 @@ export function ReviewIdentityBar({
     setNameTouched(false);
   }
 
-  async function handleSaveIdentity(event: React.FormEvent) {
+  function handleSaveIdentity(event: React.FormEvent) {
     event.preventDefault();
     setNameTouched(true);
     if (!identityChanged || savingIdentity) return;
@@ -96,23 +98,18 @@ export function ReviewIdentityBar({
 
     setSavingIdentity(true);
     try {
-      const updated = await submitReview(paper.quizId, paper.id, {
+      const identityPatch: ReviewIdentityUpdate = {};
+      if (nameEdited) identityPatch.nameText = nameText.trim();
+      if (dateText !== paper.dateText) identityPatch.dateText = dateText;
+      if (classText !== paper.classText) identityPatch.classText = classText;
+      if (studentIdTextEdited) identityPatch.studentIdText = studentIdText;
+      if (selectedStudentId !== currentStudentIdStr) {
+        identityPatch.studentId = selectedStudentId || null;
+      }
+
+      const updated = workspaceStore.submitReview(paper.quizId, paper.id, {
         ...(keyVersionChanged ? { keyVersion } : {}),
-        ...(anyIdentityTextChanged
-          ? {
-              identity: {
-                nameText: nameEdited ? nameText.trim() : undefined,
-                dateText: dateText !== paper.dateText ? dateText : undefined,
-                classText:
-                  classText !== paper.classText ? classText : undefined,
-                studentIdText: studentIdTextEdited ? studentIdText : undefined,
-                studentId:
-                  selectedStudentId !== currentStudentIdStr
-                    ? selectedStudentId || null
-                    : undefined,
-              },
-            }
-          : {}),
+        ...(anyIdentityTextChanged ? { identity: identityPatch } : {}),
       });
       onUpdated(updated);
       setEditing(false);
@@ -130,13 +127,13 @@ export function ReviewIdentityBar({
     }
   }
 
-  async function handleUnlinkStudent() {
+  function handleUnlinkStudent() {
     if (!currentStudentIdStr || savingIdentity) return;
     const paperId = paper.id;
     const previousStudentId = currentStudentIdStr;
     setSavingIdentity(true);
     try {
-      const updated = await submitReview(paper.quizId, paperId, {
+      const updated = workspaceStore.submitReview(paper.quizId, paperId, {
         identity: { studentId: null },
       });
       setUnlinkConfirmOpen(false);
@@ -144,13 +141,24 @@ export function ReviewIdentityBar({
       setSelectedStudentId("");
       setEditing(true);
       onUpdated(updated);
+      const sessionVersionAtUnlink = workspaceStore.getSessionVersion();
       pushToast("Unlinked student from paper.", "info", {
         actionLabel: "Undo",
-        onAction: async () => {
+        onAction: () => {
+          if (workspaceStore.getSessionVersion() !== sessionVersionAtUnlink) {
+            return;
+          }
           try {
-            const relinked = await submitReview(paper.quizId, paperId, {
-              identity: { studentId: previousStudentId },
-            });
+            const ws = workspaceStore.getQuizWorkspace(paper.quizId);
+            const currentPaper = ws?.papers.find((p) => p.id === paperId);
+            if (!currentPaper || currentPaper.studentId !== null) return;
+            const relinked = workspaceStore.submitReview(
+              paper.quizId,
+              paperId,
+              {
+                identity: { studentId: previousStudentId },
+              },
+            );
             onUpdated(relinked);
             pushToast("Restored student link.", "success");
           } catch (err) {

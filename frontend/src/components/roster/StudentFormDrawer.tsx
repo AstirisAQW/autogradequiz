@@ -5,12 +5,9 @@ import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
 import { FormField, TextInput } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage } from "@/lib/api";
-import {
-  saveStudent,
-  type ClassWithCount,
-  type Student,
-} from "@/lib/workspace";
+import { getErrorMessage } from "@/lib/domain/format";
+import type { ClassWithCount, Student } from "@/lib/domain/schema";
+import { workspaceStore } from "@/lib/features/workspace";
 
 export interface StudentFormDrawerProps {
   open: boolean;
@@ -18,7 +15,7 @@ export interface StudentFormDrawerProps {
   classes: ClassWithCount[];
   defaultClassId: string;
   suggestedStudentCode?: string;
-  onSaved: () => Promise<void>;
+  onSaved: () => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -79,7 +76,7 @@ export function StudentFormDrawer({
     );
   }
 
-  async function handleSaveStudent(e: React.FormEvent) {
+  function handleSaveStudent(e: React.FormEvent) {
     e.preventDefault();
     setFirstTouched(true);
     setLastTouched(true);
@@ -89,7 +86,7 @@ export function StudentFormDrawer({
     setSaving(true);
     setServerError(null);
     try {
-      const saved = await saveStudent({
+      const saved = workspaceStore.saveStudent({
         id: student?.id,
         studentCode: studentCode.trim(),
         firstName: firstName.trim(),
@@ -97,7 +94,7 @@ export function StudentFormDrawer({
         externalRef: externalRef.trim(),
         classIds: selectedClassIds,
       });
-      await onSaved();
+      void onSaved();
       pushToast(
         student
           ? `Saved ${saved.firstName} ${saved.lastName}.`

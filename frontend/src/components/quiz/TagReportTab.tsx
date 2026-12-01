@@ -5,10 +5,16 @@ import { Button } from "@/components/ui/Button";
 import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { DocumentIcon } from "@/components/ui/Icons";
-import { downloadTableCsv, slugifyFilename } from "@/lib/csvExport";
-import { formatPointsValue } from "@/lib/scoring";
-import { computeTagReport, type TagPerformanceRow } from "@/lib/tagReport";
-import type { Paper, Quiz } from "@/lib/workspace";
+import type { Paper, Quiz } from "@/lib/domain/schema";
+import { formatPointsValue } from "@/lib/domain/scoring";
+import {
+  downloadTableCsv,
+  slugifyFilename,
+} from "@/lib/features/csv-export/csvExport";
+import {
+  computeTagReport,
+  type TagPerformanceRow,
+} from "@/lib/features/tag-report/tagReport";
 
 interface TagReportTabProps {
   quiz: Quiz;

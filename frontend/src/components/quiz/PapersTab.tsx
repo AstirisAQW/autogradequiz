@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect } from "react";
 import { PaperInspectionDrawer } from "@/components/quiz/PaperInspectionDrawer";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { Button } from "@/components/ui/Button";
@@ -13,263 +13,72 @@ import { Dropzone } from "@/components/ui/Dropzone";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { DocumentIcon } from "@/components/ui/Icons";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage } from "@/lib/api";
-import { formatPointsValue } from "@/lib/scoring";
+import { usePaperUploadQueue } from "@/hooks/usePaperUploadQueue";
 import {
   computePaperPoints,
-  deletePaper,
-  gradeQuizPaper,
-  notifyWorkspaceChanged,
-  type Paper,
-  type Quiz,
-} from "@/lib/workspace";
-
-interface UploadProgressRow {
-  localId: string;
-  file: File;
-  paperId?: string;
-  phase: "grading" | "done" | "failed";
-  progressPct: number;
-  statusText: string;
-}
-
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
-
-function getPaperDisplayName(paper: Pick<Paper, "nameText">): string {
-  return paper.nameText || "Unnamed paper";
-}
-
-function formatPaperSubline(
-  paper: Pick<Paper, "studentIdText" | "keyVersion">,
-): string {
-  return [
-    paper.studentIdText ? `ID ${paper.studentIdText}` : "Unlinked",
-    `key ${paper.keyVersion ?? "A"}`,
-  ].join(", ");
-}
+  formatPaperSubline,
+  getPaperDisplayName,
+} from "@/lib/domain/rosterRules";
+import type { Paper, Quiz } from "@/lib/domain/schema";
+import { formatPointsValue } from "@/lib/domain/scoring";
 
 export interface PapersTabProps {
   quiz: Quiz;
   papers: Paper[];
   keyUnset?: boolean;
+  queuedFiles?: File[];
+  onQueuedFilesConsumed?: () => void;
   onGoToAnswerKey?: () => void;
-  onReload: () => Promise<void>;
+  onReload: () => void | Promise<void>;
 }
 
 export function PapersTab({
   quiz,
   papers,
   keyUnset = false,
+  queuedFiles,
+  onQueuedFilesConsumed,
   onGoToAnswerKey,
   onReload,
 }: PapersTabProps) {
   const router = useRouter();
   const { push: pushToast } = useToast();
-  const [uploads, setUploads] = useState<UploadProgressRow[]>([]);
-  const [uploading, setUploading] = useState(false);
 
-  const uploadInputRef = useRef<HTMLInputElement | null>(null);
-  const regradeInputRef = useRef<HTMLInputElement | null>(null);
-  const [regradeTarget, setRegradeTarget] = useState<Paper | null>(null);
-  const [regradeConfirmTarget, setRegradeConfirmTarget] =
-    useState<Paper | null>(null);
-  const [regradingId, setRegradingId] = useState<string | null>(null);
-
-  const [deletePaperTarget, setDeletePaperTarget] = useState<Paper | null>(
-    null,
-  );
-  const [deletingPaper, setDeletingPaper] = useState(false);
-
-  const [inspectedPaperId, setInspectedPaperId] = useState<string | null>(null);
-  const [imageCacheKey, setImageCacheKey] = useState(0);
+  const {
+    uploads,
+    uploading,
+    regradeInputRef,
+    regradeConfirmTarget,
+    setRegradeConfirmTarget,
+    regradingId,
+    deletePaperTarget,
+    setDeletePaperTarget,
+    deletingPaper,
+    setInspectedPaperId,
+    inspectedPaper,
+    sortedPapers,
+    paperById,
+    pointsByPaperId,
+    handleFilesSelected,
+    handleRetryUpload,
+    requestRescan,
+    confirmRescanAndClearCorrections,
+    handleRegradeFileChange,
+    handleDeletePaperConfirm,
+  } = usePaperUploadQueue({
+    quiz,
+    papers,
+    keyUnset,
+    onReload,
+    pushToast,
+  });
 
   useEffect(() => {
-    queueMicrotask(() => {
-      try {
-        const paperParam = new URLSearchParams(window.location.search).get(
-          "paper_id",
-        );
-        if (paperParam && papers.some((p) => p.id === paperParam)) {
-          setInspectedPaperId(paperParam);
-        }
-      } catch {
-      }
-    });
-  }, [papers]);
-
-  const sortedPapers = useMemo(
-    () =>
-      [...papers].sort(
-        (a, b) => Number(Boolean(b.needsReview)) - Number(Boolean(a.needsReview)),
-      ),
-    [papers],
-  );
-
-  const paperById = useMemo(
-    () => new Map(papers.map((p) => [p.id, p])),
-    [papers],
-  );
-
-  const pointsByPaperId = useMemo(
-    () => new Map(papers.map((p) => [p.id, computePaperPoints(quiz, p)])),
-    [quiz, papers],
-  );
-
-  async function gradeOneUploadRow(
-    localId: string,
-    file: File,
-    notify = true,
-  ): Promise<boolean> {
-    try {
-      const saved = await gradeQuizPaper(quiz.id, file, undefined, { notify });
-      setUploads((prev) =>
-        prev.map((r) =>
-          r.localId === localId
-            ? {
-                ...r,
-                paperId: saved.id,
-                phase: "done",
-                progressPct: 100,
-                statusText: "Done",
-              }
-            : r,
-        ),
-      );
-      return true;
-    } catch (err) {
-      const message = getErrorMessage(err, "Grading failed.");
-      setUploads((prev) =>
-        prev.map((r) =>
-          r.localId === localId
-            ? {
-                ...r,
-                phase: "failed",
-                progressPct: 100,
-                statusText: message,
-              }
-            : r,
-        ),
-      );
-      return false;
-    }
-  }
-
-  async function handleFilesSelected(files: File[]) {
-    if (uploading || keyUnset) return;
-    const validFiles: File[] = [];
-    for (const file of files) {
-      if (file.size > MAX_FILE_BYTES) {
-        pushToast(`${file.name} exceeds the 10 MB limit.`, "error");
-      } else {
-        validFiles.push(file);
-      }
-    }
-    if (validFiles.length === 0) return;
-
-    const initialRows: UploadProgressRow[] = validFiles.map((file, idx) => ({
-      localId: `${Date.now()}-${idx}-${file.name}`,
-      file,
-      phase: "grading",
-      progressPct: 45,
-      statusText: "Grading...",
-    }));
-    setUploads((prev) => [...initialRows, ...prev]);
-    setUploading(true);
-
-    let anySucceeded = false;
-    let nextIdx = 0;
-    const workerCount = Math.min(2, validFiles.length);
-    await Promise.all(
-      Array.from({ length: workerCount }, async () => {
-        while (nextIdx < validFiles.length) {
-          const i = nextIdx;
-          nextIdx += 1;
-          if (
-            await gradeOneUploadRow(initialRows[i].localId, validFiles[i], false)
-          ) {
-            anySucceeded = true;
-          }
-        }
-      }),
-    );
-
-    setUploading(false);
-    setImageCacheKey((k) => k + 1);
-    if (anySucceeded) {
-      notifyWorkspaceChanged();
-    }
-    await onReload();
-  }
-
-  async function handleRetryUpload(row: UploadProgressRow) {
-    if (uploading) return;
-    setUploading(true);
-    setUploads((prev) =>
-      prev.map((r) =>
-        r.localId === row.localId
-          ? {
-              ...r,
-              phase: "grading",
-              progressPct: 45,
-              statusText: "Retrying...",
-            }
-          : r,
-      ),
-    );
-    await gradeOneUploadRow(row.localId, row.file);
-    setUploading(false);
-    setImageCacheKey((k) => k + 1);
-    await onReload();
-  }
-
-  function requestRescan(paper: Paper) {
-    if (regradingId !== null) return;
-    if (Object.keys(paper.corrections).length > 0) {
-      setRegradeConfirmTarget(paper);
-      return;
-    }
-    setRegradeTarget(paper);
-    regradeInputRef.current?.click();
-  }
-
-  async function handleRegradeFileChange(
-    e: React.ChangeEvent<HTMLInputElement>,
-  ) {
-    const file = e.target.files?.[0];
-    if (regradeInputRef.current) regradeInputRef.current.value = "";
-    const target = regradeTarget;
-    setRegradeTarget(null);
-    if (!file || !target || regradingId !== null) return;
-
-    setRegradingId(target.id);
-    try {
-      await gradeQuizPaper(quiz.id, file, target.id);
-      setImageCacheKey((k) => k + 1);
-      await onReload();
-      pushToast(`Re-scanned ${getPaperDisplayName(target)}.`, "success");
-    } catch (err) {
-      pushToast(getErrorMessage(err, "Could not grade scan."), "error");
-    } finally {
-      setRegradingId(null);
-    }
-  }
-
-  async function handleDeletePaperConfirm() {
-    if (!deletePaperTarget || deletingPaper) return;
-    setDeletingPaper(true);
-    try {
-      const target = deletePaperTarget;
-      await deletePaper(quiz.id, target.id);
-      setDeletePaperTarget(null);
-      if (inspectedPaperId === target.id) setInspectedPaperId(null);
-      await onReload();
-      pushToast(`Deleted paper for ${getPaperDisplayName(target)}.`, "success");
-    } catch (err) {
-      pushToast(getErrorMessage(err, "Could not delete paper."), "error");
-    } finally {
-      setDeletingPaper(false);
-    }
-  }
+    if (!queuedFiles || queuedFiles.length === 0) return;
+    onQueuedFilesConsumed?.();
+    void handleFilesSelected(queuedFiles);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuedFiles]);
 
   function handleSelectPaperRow(paper: Paper) {
     if (paper.needsReview) {
@@ -299,7 +108,8 @@ export function PapersTab({
       header: "Score",
       align: "right",
       render: (row) => {
-        const pts = pointsByPaperId.get(row.id) ?? computePaperPoints(quiz, row);
+        const pts =
+          pointsByPaperId.get(row.id) ?? computePaperPoints(quiz, row);
         return (
           <span className="inline-flex flex-wrap items-baseline justify-end gap-1.5 tabular-nums">
             <span className="font-bold text-[var(--text-primary)]">
@@ -372,10 +182,6 @@ export function PapersTab({
     );
   }
 
-  const inspectedPaper = inspectedPaperId
-    ? (paperById.get(inspectedPaperId) ?? null)
-    : null;
-
   return (
     <div
       className="space-y-4"
@@ -389,20 +195,6 @@ export function PapersTab({
         }
       }}
     >
-      <input
-        id="papers-upload-input"
-        ref={uploadInputRef}
-        type="file"
-        accept="image/png,image/jpeg"
-        multiple
-        disabled={uploading}
-        onChange={(e) => {
-          const files = e.target.files ? Array.from(e.target.files) : [];
-          if (uploadInputRef.current) uploadInputRef.current.value = "";
-          if (files.length > 0) void handleFilesSelected(files);
-        }}
-        className="sr-only"
-      />
       <input
         ref={regradeInputRef}
         type="file"
@@ -611,7 +403,6 @@ export function PapersTab({
         points={
           inspectedPaper ? pointsByPaperId.get(inspectedPaper.id) : undefined
         }
-        imageCacheKey={imageCacheKey}
         regradingId={regradingId}
         guardClosing={regradeConfirmTarget !== null}
         onRequestRescan={requestRescan}
@@ -630,13 +421,7 @@ export function PapersTab({
         })()}
         confirmLabel="Choose scan"
         confirmVariant="danger"
-        onConfirm={() => {
-          const target = regradeConfirmTarget;
-          setRegradeConfirmTarget(null);
-          if (!target) return;
-          setRegradeTarget(target);
-          regradeInputRef.current?.click();
-        }}
+        onConfirm={confirmRescanAndClearCorrections}
         onClose={() => setRegradeConfirmTarget(null)}
       />
     </div>

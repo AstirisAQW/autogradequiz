@@ -6,15 +6,13 @@ import {
   GradedOverlayLegend,
   GradedSheetOverlay,
 } from "@/components/ui/GradedSheetOverlay";
-import { shortId } from "@/lib/format";
-import type { FlagReason } from "@/lib/scoring";
-import { type QuestionRegionBox } from "@/lib/sheetGeometry";
-import type { KeyVersionId, QuestionRule } from "@/lib/workspace";
+import { shortId } from "@/lib/domain/format";
+import type { FlagReason, KeyVersionId, QuestionRule } from "@/lib/domain/schema";
+import { type QuestionRegionBox } from "@/lib/domain/sheetGeometry";
 
 interface ScanPreviewPaneProps {
   scanId: string;
   imageUrl: string | null;
-  imageLoading: boolean;
   highlightBox: QuestionRegionBox | null;
   onRetryImage: () => void;
   answerKey?: string[];
@@ -30,7 +28,6 @@ interface ScanPreviewPaneProps {
 export function ScanPreviewPane({
   scanId,
   imageUrl,
-  imageLoading,
   highlightBox,
   onRetryImage,
   answerKey,
@@ -187,13 +184,7 @@ export function ScanPreviewPane({
         </div>
       </div>
 
-      {imageLoading ? (
-        <div
-          role="status"
-          aria-label="Loading scan image"
-          className="h-[45vh] w-full animate-pulse rounded-lg border border-[var(--border-hairline)] bg-black/[0.06]"
-        />
-      ) : imageUrl ? (
+      {imageUrl ? (
         <div className="space-y-2">
           <div
             className={`max-h-[70vh] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] ${

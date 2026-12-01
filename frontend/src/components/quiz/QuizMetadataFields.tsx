@@ -1,7 +1,7 @@
 import type { ReactNode, Ref } from "react";
 import { FormField, TextInput } from "@/components/ui/Field";
 import { TagInput } from "@/components/ui/TagInput";
-import type { ClassWithCount } from "@/lib/workspace";
+import type { ClassWithCount } from "@/lib/domain/schema";
 
 export interface QuizMetadataFieldsProps {
   idPrefix: string;

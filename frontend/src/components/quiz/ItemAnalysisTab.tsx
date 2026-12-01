@@ -6,20 +6,25 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { SelectInput } from "@/components/ui/Field";
 import { ChevronDownIcon } from "@/components/ui/Icons";
-import { downloadTableCsv, slugifyFilename } from "@/lib/csvExport";
+import {
+  getAvailableKeyVersions,
+  resolveQuizKeyForVersion,
+} from "@/lib/domain/keyVersion";
+import {
+  ANSWER_CHOICES,
+  type KeyVersionId,
+  type Paper,
+  type Quiz,
+} from "@/lib/domain/schema";
+import {
+  downloadTableCsv,
+  slugifyFilename,
+} from "@/lib/features/csv-export/csvExport";
 import {
   computeItemAnalysis,
   summarizeQuestionResponse,
   type ChoiceDistribution,
-} from "@/lib/itemAnalysis";
-import { ANSWER_CHOICES } from "@/lib/types";
-import {
-  getAvailableKeyVersions,
-  resolveQuizKeyForVersion,
-  type KeyVersionId,
-  type Paper,
-  type Quiz,
-} from "@/lib/workspace";
+} from "@/lib/features/item-analysis/itemAnalysis";
 
 type SortMode = "hardest" | "easiest" | "question";
 

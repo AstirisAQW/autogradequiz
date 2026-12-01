@@ -5,9 +5,8 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormField, SelectInput, TextInput } from "@/components/ui/Field";
 import { TagInput } from "@/components/ui/TagInput";
-import { formatPointsValue } from "@/lib/scoring";
-import { ANSWER_CHOICES } from "@/lib/types";
-import type { QuestionRule } from "@/lib/workspace";
+import { ANSWER_CHOICES, type QuestionRule } from "@/lib/domain/schema";
+import { formatPointsValue } from "@/lib/domain/scoring";
 
 interface AlternateDraft {
   id: number;

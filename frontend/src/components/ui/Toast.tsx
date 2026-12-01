@@ -26,12 +26,14 @@ interface ToastItem {
   onAction?: () => void | Promise<void>;
 }
 
+export type ToastPushFn = (
+  message: string,
+  tone?: ToastTone,
+  options?: ToastActionOptions,
+) => void;
+
 interface ToastContextValue {
-  push: (
-    message: string,
-    tone?: ToastTone,
-    options?: ToastActionOptions,
-  ) => void;
+  push: ToastPushFn;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);

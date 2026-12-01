@@ -1,9 +1,14 @@
 "use client";
 
 import {
+  ANSWER_CHOICES,
+  type KeyVersionId,
+  type QuestionRule,
+} from "@/lib/domain/schema";
+import {
   evaluateQuestionScore,
   type FlagReason,
-} from "@/lib/scoring";
+} from "@/lib/domain/scoring";
 import {
   bubbleCenterMm,
   bubbleRadiusMm,
@@ -13,9 +18,7 @@ import {
   PAGE_HEIGHT_MM,
   PAGE_WIDTH_MM,
   questionRowBoxMm,
-} from "@/lib/sheetGeometry";
-import { ANSWER_CHOICES } from "@/lib/types";
-import type { KeyVersionId, QuestionRule } from "@/lib/workspace";
+} from "@/lib/domain/sheetGeometry";
 
 export interface GradedSheetOverlayProps {
   answerKey: string[];

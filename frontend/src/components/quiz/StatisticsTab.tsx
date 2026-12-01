@@ -4,10 +4,13 @@ import { useMemo, type ReactNode } from "react";
 import { ConfirmationGate } from "@/components/quiz/ConfirmationGate";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { downloadTableCsv, slugifyFilename } from "@/lib/csvExport";
-import { computeQuizStatistics } from "@/lib/quizStatistics";
-import { formatPointsValue } from "@/lib/scoring";
-import type { Paper, Quiz } from "@/lib/workspace";
+import type { Paper, Quiz } from "@/lib/domain/schema";
+import { formatPointsValue } from "@/lib/domain/scoring";
+import {
+  downloadTableCsv,
+  slugifyFilename,
+} from "@/lib/features/csv-export/csvExport";
+import { computeQuizStatistics } from "@/lib/features/quiz-statistics/quizStatistics";
 
 const MIN_CONFIRMED_FOR_STATS = 2;
 
@@ -15,7 +18,6 @@ interface StatisticsTabProps {
   quiz: Quiz;
   papers: Paper[];
   provisionalBanner?: ReactNode;
-  onGoToPapers?: () => void;
   onUploadPapers?: () => void;
 }
 
@@ -38,7 +40,6 @@ export function StatisticsTab({
   quiz,
   papers,
   provisionalBanner,
-  onGoToPapers,
   onUploadPapers,
 }: StatisticsTabProps) {
   const matchingPapers = useMemo(
@@ -112,7 +113,6 @@ export function StatisticsTab({
         unconfirmedCount={unconfirmedCount}
         quizId={quiz.id}
         onUploadPapers={onUploadPapers}
-        onGoToPapers={onGoToPapers}
       />
     );
   }

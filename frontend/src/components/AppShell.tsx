@@ -2,11 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { FolderGate } from "@/components/FolderGate";
 import { FolderSwitcher } from "@/components/FolderSwitcher";
 import { Button } from "@/components/ui/Button";
-import { EmptyState } from "@/components/ui/EmptyState";
 import {
   DocumentIcon,
   MenuIcon,
@@ -15,71 +14,29 @@ import {
   UsersIcon,
   WarningIcon,
 } from "@/components/ui/Icons";
-import { SkeletonRows } from "@/components/ui/Skeleton";
-import {
-  API_BASE_URL,
-  getErrorMessage,
-  getHealth,
-  templatePdfUrl,
-} from "@/lib/api";
-import {
-  FOLDER_CHANGED_EVENT,
-  WORKSPACE_CHANGED_EVENT,
-  getActiveFolder,
-  listFolders,
-  setActiveFolder,
-  type FolderSummary,
-} from "@/lib/workspace";
+import { getHealth, templatePdfUrl } from "@/lib/adapters/readerClient";
+import type { FolderSummary } from "@/lib/domain/schema";
+import { workspaceStore } from "@/lib/features/workspace";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [healthy, setHealthy] = useState<boolean | null>(null);
-  const [folders, setFolders] = useState<FolderSummary[]>([]);
-  const [activeFolder, setActiveFolderState] = useState<string | null>(null);
-  const [loadingFolders, setLoadingFolders] = useState(true);
-  const [bootError, setBootError] = useState<string | null>(null);
-  const [reviewCount, setReviewCount] = useState<number>(0);
+  const [workspaceSummary, setWorkspaceSummary] =
+    useState<FolderSummary | null>(() => workspaceStore.getSummary());
+  const [sessionVersion, setSessionVersion] = useState<number>(() =>
+    workspaceStore.getSessionVersion(),
+  );
   const [mobileOpen, setMobileOpen] = useState(false);
-  const requestSeqRef = useRef(0);
 
-  const refreshShellState = useCallback(async () => {
-    const seq = ++requestSeqRef.current;
-
+  const checkHealth = useCallback(() => {
     getHealth()
-      .then((res) => {
-        if (seq === requestSeqRef.current) setHealthy(res.status === "ok");
-      })
-      .catch(() => {
-        if (seq === requestSeqRef.current) setHealthy(false);
-      });
+      .then((res) => setHealthy(res.status === "ok"))
+      .catch(() => setHealthy(false));
+  }, []);
 
-    try {
-      const folderList = await listFolders();
-      if (seq !== requestSeqRef.current) return;
-      setFolders(folderList);
-      setBootError(null);
-
-      const stored = getActiveFolder();
-      const matched = stored
-        ? folderList.find((f) => f.name === stored)?.name ?? null
-        : null;
-      if (stored && !matched) {
-        setActiveFolder(null);
-      }
-      setActiveFolderState(matched);
-      const activeSummary = matched
-        ? folderList.find((f) => f.name === matched)
-        : undefined;
-      setReviewCount(activeSummary?.needsReviewCount ?? 0);
-    } catch (err) {
-      if (seq !== requestSeqRef.current) return;
-      setBootError(
-        getErrorMessage(err, `Cannot reach backend at ${API_BASE_URL}`),
-      );
-      setActiveFolderState(null);
-    } finally {
-      if (seq === requestSeqRef.current) setLoadingFolders(false);
-    }
+  const syncWorkspaceState = useCallback(() => {
+    setWorkspaceSummary(workspaceStore.getSummary());
+    setSessionVersion(workspaceStore.getSessionVersion());
   }, []);
 
   useEffect(() => {
@@ -87,60 +44,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   useEffect(() => {
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) void refreshShellState();
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshShellState]);
-
-  useEffect(() => {
-    let active = true;
+    checkHealth();
     const id = window.setInterval(() => {
-      getHealth()
-        .then((res) => {
-          if (active) setHealthy(res.status === "ok");
-        })
-        .catch(() => {
-          if (active) setHealthy(false);
-        });
+      if (!document.hidden && navigator.onLine) {
+        checkHealth();
+      }
     }, 30_000);
+    function onVisibleOrOnline() {
+      if (!document.hidden && navigator.onLine) {
+        checkHealth();
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibleOrOnline);
+    window.addEventListener("online", onVisibleOrOnline);
     return () => {
-      active = false;
       window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibleOrOnline);
+      window.removeEventListener("online", onVisibleOrOnline);
     };
-  }, []);
+  }, [checkHealth]);
 
   useEffect(() => {
-    let debounceId: number | undefined;
-    function onFolderChanged() {
-      if (debounceId !== undefined) {
-        window.clearTimeout(debounceId);
-        debounceId = undefined;
-      }
-      const stored = getActiveFolder();
-      setActiveFolderState(stored);
-      void refreshShellState();
+    return workspaceStore.subscribe(syncWorkspaceState);
+  }, [syncWorkspaceState]);
+
+  const isDirty = Boolean(workspaceSummary?.isDirty);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    function handleBeforeUnload(e: BeforeUnloadEvent) {
+      e.preventDefault();
+      e.returnValue = "";
     }
-    function onWorkspaceChanged() {
-      if (debounceId !== undefined) {
-        window.clearTimeout(debounceId);
-      }
-      debounceId = window.setTimeout(() => {
-        debounceId = undefined;
-        void refreshShellState();
-      }, 400);
-    }
-    window.addEventListener(FOLDER_CHANGED_EVENT, onFolderChanged);
-    window.addEventListener(WORKSPACE_CHANGED_EVENT, onWorkspaceChanged);
-    return () => {
-      if (debounceId !== undefined) window.clearTimeout(debounceId);
-      window.removeEventListener(FOLDER_CHANGED_EVENT, onFolderChanged);
-      window.removeEventListener(WORKSPACE_CHANGED_EVENT, onWorkspaceChanged);
-    };
-  }, [refreshShellState]);
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isDirty]);
 
   const offlineBanner =
     healthy === false ? (
@@ -151,59 +89,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto flex w-full max-w-[1160px] flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-medium">
             <WarningIcon />
-            <span>Grader offline, uploads are paused.</span>
+            <span>
+              Optical reader offline. You can inspect, edit, and export your
+              workspace, but scanning new sheets is paused.
+            </span>
           </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void refreshShellState()}
-          >
+          <Button variant="secondary" size="sm" onClick={checkHealth}>
             Reconnect
           </Button>
         </div>
       </div>
     ) : null;
 
-  if (loadingFolders) {
+  if (!workspaceSummary) {
     return (
       <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)]">
-        <main className="mx-auto w-full max-w-[980px] px-5 py-9 lg:px-12">
-          <SkeletonRows rows={4} />
-        </main>
-      </div>
-    );
-  }
-
-  if (bootError) {
-    return (
-      <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)]">
-        <main className="mx-auto w-full max-w-[780px] px-5 py-12">
-          <EmptyState
-            tone="error"
-            icon={<WarningIcon />}
-            title="Could not connect to AutoGradeQuiz backend"
-            description={`${bootError}.`}
-            nextStep={`Make sure the FastAPI server is running at ${API_BASE_URL}, then select Try again.`}
-            action={
-              <Button variant="primary" onClick={() => void refreshShellState()}>
-                Try again
-              </Button>
-            }
-          />
-        </main>
-      </div>
-    );
-  }
-
-  if (!activeFolder) {
-    return (
-      <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)]">
+        {offlineBanner}
         <main className="mx-auto w-full max-w-[920px] px-5 py-9">
-          <FolderGate folders={folders} onFolderReady={refreshShellState} />
+          <FolderGate onWorkspaceReady={syncWorkspaceState} />
         </main>
       </div>
     );
   }
+
+  const activeName = workspaceSummary.name;
+  const reviewCount = workspaceSummary.needsReviewCount;
 
   const navItems = [
     {
@@ -237,7 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ];
 
   return (
-    <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
+    <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
       {mobileOpen && (
         <div
           aria-hidden="true"
@@ -248,7 +158,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <aside
         aria-label="Primary navigation"
-        className={`fixed inset-y-0 left-0 z-40 w-[248px] bg-[var(--sidebar-bg)] text-white transition-transform duration-150 lg:static lg:w-auto lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-[256px] bg-[var(--sidebar-bg)] text-white transition-transform duration-150 lg:static lg:w-auto lg:translate-x-0 ${
           mobileOpen ? "translate-x-0 shadow-xl" : "-translate-x-full"
         }`}
       >
@@ -267,9 +177,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <FolderSwitcher
-            activeFolder={activeFolder}
-            folders={folders}
-            onRefreshFolders={refreshShellState}
+            summary={workspaceSummary}
+            onWorkspaceUpdated={syncWorkspaceState}
           />
 
           <nav className="flex flex-1 flex-col gap-1">
@@ -339,13 +248,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             <MenuIcon />
           </button>
-          <span className="truncate font-semibold">{activeFolder}</span>
+          <span className="truncate font-semibold">{activeName}</span>
+          {isDirty && (
+            <span className="ml-auto rounded-full bg-[var(--gold)] px-2 py-0.5 text-[0.6875rem] font-semibold text-zinc-900">
+              Unsaved
+            </span>
+          )}
         </div>
 
         {offlineBanner}
 
         <main
-          key={activeFolder}
+          key={sessionVersion}
           className={`mx-auto w-full ${
             pathname.startsWith("/review")
               ? "max-w-[1200px]"

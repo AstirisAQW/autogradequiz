@@ -19,24 +19,24 @@ import { DocumentIcon, WarningIcon } from "@/components/ui/Icons";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { Tabs, type TabItem } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage, templatePdfUrl } from "@/lib/api";
-import { downloadBlob, slugifyFilename } from "@/lib/csvExport";
-import { formatHumanDate } from "@/lib/format";
-import { computeQuizStatistics } from "@/lib/quizStatistics";
-import { formatPointsValue } from "@/lib/scoring";
-import { collectAllQuizTags } from "@/lib/tagReport";
+import { useDirtyKeyNavigationGuard } from "@/hooks/useDirtyKeyNavigationGuard";
+import { downloadBlob } from "@/lib/adapters/browserDownload";
+import { templatePdfUrl } from "@/lib/adapters/readerClient";
+import { formatHumanDate, getErrorMessage } from "@/lib/domain/format";
+import type {
+  ClassWithCount,
+  Paper,
+  Quiz,
+  Student,
+} from "@/lib/domain/schema";
+import { formatPointsValue } from "@/lib/domain/scoring";
 import {
-  deleteQuiz,
-  exportQuizCsv,
-  getQuizWorkspace,
-  getRoster,
-  listQuizSummaries,
-  saveQuiz,
-  type ClassWithCount,
-  type Paper,
-  type Quiz,
-  type Student,
-} from "@/lib/workspace";
+  buildQuizGradesCsvBlob,
+  slugifyFilename,
+} from "@/lib/features/csv-export/csvExport";
+import { computeQuizStatistics } from "@/lib/features/quiz-statistics/quizStatistics";
+import { collectAllQuizTags } from "@/lib/features/tag-report/tagReport";
+import { workspaceStore } from "@/lib/features/workspace";
 
 type QuizTab = "papers" | "statistics" | "analysis" | "tags" | "key";
 
@@ -59,13 +59,6 @@ export default function QuizDetailPage() {
 
   const [activeTab, setActiveTab] = useState<QuizTab>("papers");
   const [keyDirty, setKeyDirty] = useState(false);
-  const [pendingTab, setPendingTab] = useState<QuizTab | null>(null);
-  const [pendingHref, setPendingHref] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<(() => void) | null>(
-    null,
-  );
-  const [pendingUploadAfterDiscard, setPendingUploadAfterDiscard] =
-    useState(false);
 
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [editName, setEditName] = useState("");
@@ -78,6 +71,8 @@ export default function QuizDetailPage() {
 
   const [deleteQuizOpen, setDeleteQuizOpen] = useState(false);
   const [deletingQuiz, setDeletingQuiz] = useState(false);
+  const headerUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const [queuedUploadFiles, setQueuedUploadFiles] = useState<File[]>([]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -97,7 +92,7 @@ export default function QuizDetailPage() {
     });
   }, []);
 
-  const loadQuizDetail = useCallback(async () => {
+  const loadQuizDetail = useCallback(() => {
     if (!quizId) {
       setNotFound(true);
       setLoadingPage(false);
@@ -105,10 +100,8 @@ export default function QuizDetailPage() {
     }
     setPageError(null);
     try {
-      const [ws, roster] = await Promise.all([
-        getQuizWorkspace(quizId),
-        getRoster(),
-      ]);
+      const ws = workspaceStore.getQuizWorkspace(quizId);
+      const roster = workspaceStore.getRoster();
 
       if (!ws) {
         setNotFound(true);
@@ -141,70 +134,20 @@ export default function QuizDetailPage() {
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
-      if (active) void loadQuizDetail();
+      if (active) loadQuizDetail();
     });
     return () => {
       active = false;
     };
   }, [loadQuizDetail]);
 
-  useEffect(() => {
-    if (!(activeTab === "key" && keyDirty)) return;
-
-    function onBeforeUnload(e: BeforeUnloadEvent) {
-      e.preventDefault();
-      e.returnValue = "";
-    }
-
-    function onDocumentClick(e: MouseEvent) {
-      if (
-        e.defaultPrevented ||
-        e.button !== 0 ||
-        e.metaKey ||
-        e.ctrlKey ||
-        e.shiftKey ||
-        e.altKey
-      ) {
-        return;
-      }
-      const anchor = (e.target as HTMLElement | null)?.closest("a[href]");
-      if (!anchor) return;
-      if (
-        anchor.getAttribute("target") === "_blank" ||
-        anchor.hasAttribute("download")
-      ) {
-        return;
-      }
-      const href = anchor.getAttribute("href");
-      if (!href || href.startsWith("#")) return;
-      const url = new URL(href, window.location.href);
-      if (url.origin !== window.location.origin) return;
-      const nextPath = `${url.pathname}${url.search}${url.hash}`;
-      const currPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (nextPath === currPath) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setPendingHref(nextPath);
-    }
-
-    function onBeforeNavigate(e: Event) {
-      const custom = e as CustomEvent<{ proceed?: () => void }>;
-      if (typeof custom.detail?.proceed === "function") {
-        e.preventDefault();
-        const proceed = custom.detail.proceed;
-        setPendingAction(() => proceed);
-      }
-    }
-
-    window.addEventListener("beforeunload", onBeforeUnload);
-    window.addEventListener("agq:before-navigate", onBeforeNavigate);
-    document.addEventListener("click", onDocumentClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
-      window.removeEventListener("agq:before-navigate", onBeforeNavigate);
-      document.removeEventListener("click", onDocumentClick, true);
-    };
-  }, [activeTab, keyDirty]);
+  const dirtyGuard = useDirtyKeyNavigationGuard<QuizTab>({
+    isBlocked: activeTab === "key" && keyDirty,
+    onDiscardCleared: () => setKeyDirty(false),
+    onNavigateHref: (href) => router.push(href),
+    onSwitchTab: (tab) => setActiveTab(tab),
+    onTriggerUpload: () => headerUploadInputRef.current?.click(),
+  });
 
   const studentById = useMemo(
     () => new Map(students.map((s) => [s.id, s])),
@@ -236,13 +179,16 @@ export default function QuizDetailPage() {
     setEditTags(target.tags ?? []);
     setEditDialogOpen(true);
     if (allQuizzes.length === 0) {
-      void listQuizSummaries().then(setAllQuizzes).catch(() => {});
+      try {
+        setAllQuizzes(workspaceStore.listQuizSummaries());
+      } catch {
+      }
     }
   }
 
   const editNameErr = !editName.trim() ? "Quiz name cannot be empty" : null;
 
-  async function handleSaveQuizMetadata(e: React.FormEvent) {
+  function handleSaveQuizMetadata(e: React.FormEvent) {
     e.preventDefault();
     setEditNameTouched(true);
     if (!quiz) return;
@@ -253,7 +199,7 @@ export default function QuizDetailPage() {
     if (savingQuiz) return;
     setSavingQuiz(true);
     try {
-      const updated = await saveQuiz({
+      const updated = workspaceStore.saveQuiz({
         id: quiz.id,
         name: editName.trim(),
         templateId: quiz.templateId,
@@ -278,22 +224,28 @@ export default function QuizDetailPage() {
     }
   }
 
-  async function handleExportGrades() {
-    if (!quiz || papers.length === 0) return;
+  function handleExportGrades() {
+    if (!quiz || visiblePapers.length === 0) return;
     try {
-      const blob = await exportQuizCsv(quiz.id);
-      downloadBlob(blob, `${slugifyFilename(quiz.name)}-grades.csv`);
+      const blob = buildQuizGradesCsvBlob(quiz, visiblePapers);
+      const className = classFilterId
+        ? classes.find((c) => c.id === classFilterId)?.name
+        : undefined;
+      const suffix = className
+        ? `-${slugifyFilename(className, "class")}-grades.csv`
+        : "-grades.csv";
+      downloadBlob(blob, `${slugifyFilename(quiz.name)}${suffix}`);
       pushToast("Exported grades CSV.", "success");
     } catch (err) {
       pushToast(getErrorMessage(err, "Could not export grades."), "error");
     }
   }
 
-  async function handleDeleteQuiz() {
+  function handleDeleteQuiz() {
     if (!quiz || deletingQuiz) return;
     setDeletingQuiz(true);
     try {
-      await deleteQuiz(quiz.id);
+      workspaceStore.deleteQuiz(quiz.id);
       setDeleteQuizOpen(false);
       pushToast(`Deleted "${quiz.name}".`, "success");
       router.push("/");
@@ -303,20 +255,23 @@ export default function QuizDetailPage() {
     }
   }
 
-  function triggerUploadFileInput() {
-    window.setTimeout(() => {
-      const input = document.getElementById(
-        "papers-upload-input",
-      ) as HTMLInputElement | null;
-      input?.click();
-    }, 30);
+  function handleHeaderUploadFileChange(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (headerUploadInputRef.current) headerUploadInputRef.current.value = "";
+    if (files.length === 0) return;
+    if (activeTab !== "papers") {
+      if (activeTab === "key") setKeyDirty(false);
+      setActiveTab("papers");
+    }
+    setQueuedUploadFiles(files);
   }
 
   function handleTabChange(nextTab: QuizTab) {
     if (nextTab === activeTab) return;
     if (activeTab === "key" && keyDirty) {
-      setPendingTab(nextTab);
-      setPendingUploadAfterDiscard(false);
+      dirtyGuard.promptTabSwitch(nextTab, false);
       return;
     }
     if (activeTab === "key") setKeyDirty(false);
@@ -326,15 +281,10 @@ export default function QuizDetailPage() {
   function handleTriggerUpload() {
     if (quiz?.answerKey.some((a) => !a)) return;
     if (activeTab === "key" && keyDirty) {
-      setPendingTab("papers");
-      setPendingUploadAfterDiscard(true);
+      dirtyGuard.promptTabSwitch("papers", true);
       return;
     }
-    if (activeTab !== "papers") {
-      if (activeTab === "key") setKeyDirty(false);
-      setActiveTab("papers");
-    }
-    triggerUploadFileInput();
+    headerUploadInputRef.current?.click();
   }
 
   const questionCount = quiz ? quiz.answerKey.length : 0;
@@ -345,6 +295,28 @@ export default function QuizDetailPage() {
         ? computeQuizStatistics(quiz, visiblePapers)
         : null,
     [quiz, activeTab, keyUnset, visiblePapers],
+  );
+
+  const keyTabKey = useMemo(
+    () =>
+      quiz
+        ? JSON.stringify({
+            id: quiz.id,
+            answerKey: quiz.answerKey,
+            points: quiz.points ?? null,
+            questionRules: quiz.questionRules ?? null,
+            keyVersions: quiz.keyVersions ?? null,
+          })
+        : "",
+    [quiz],
+  );
+
+  const tagSuggestions = useMemo(
+    () =>
+      Array.from(
+        new Set(allQuizzes.flatMap((q) => collectAllQuizTags(q))),
+      ).sort((a, b) => a.localeCompare(b)),
+    [allQuizzes],
   );
 
   if (loadingPage) {
@@ -363,7 +335,7 @@ export default function QuizDetailPage() {
         icon={<WarningIcon />}
         title="Could not load quiz details"
         description={pageError}
-        nextStep="Verify the backend is running and select Try again."
+        nextStep="Try reloading this workspace."
         action={
           <Button variant="primary" onClick={() => void loadQuizDetail()}>
             Try again
@@ -400,18 +372,6 @@ export default function QuizDetailPage() {
     { id: "key", label: "Answer key" },
   ];
 
-  const keyTabKey = JSON.stringify({
-    id: quiz.id,
-    answerKey: quiz.answerKey,
-    points: quiz.points ?? null,
-    questionRules: quiz.questionRules ?? null,
-    keyVersions: quiz.keyVersions ?? null,
-  });
-
-  const tagSuggestions = Array.from(
-    new Set(allQuizzes.flatMap((q) => collectAllQuizTags(q))),
-  ).sort((a, b) => a.localeCompare(b));
-
   const provisionalBanner =
     visiblePapers.length > 0 && needsReviewCount > 0 ? (
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-700/25 bg-[var(--warning-bg)] px-4 py-3 text-[0.8125rem]">
@@ -434,6 +394,14 @@ export default function QuizDetailPage() {
 
   return (
     <div className="space-y-5">
+      <input
+        ref={headerUploadInputRef}
+        type="file"
+        accept="image/png,image/jpeg"
+        multiple
+        onChange={handleHeaderUploadFileChange}
+        className="sr-only"
+      />
       <div>
         <Breadcrumb
           items={[{ label: "Quizzes", href: "/" }, { label: quiz.name }]}
@@ -489,7 +457,7 @@ export default function QuizDetailPage() {
                   href: templatePdfUrl(quiz.templateId),
                   external: true,
                 },
-                ...(papers.length > 0
+                ...(visiblePapers.length > 0
                   ? [
                       {
                         id: "export-grades",
@@ -542,23 +510,24 @@ export default function QuizDetailPage() {
         </p>
       )}
 
-      {activeTab === "papers" && (
+      <div className={activeTab === "papers" ? undefined : "hidden"}>
         <PapersTab
           quiz={quiz}
           papers={visiblePapers}
           keyUnset={keyUnset}
+          queuedFiles={queuedUploadFiles}
+          onQueuedFilesConsumed={() => setQueuedUploadFiles([])}
           onGoToAnswerKey={() => handleTabChange("key")}
           onReload={loadQuizDetail}
         />
-      )}
+      </div>
 
       {activeTab === "statistics" && (
         <StatisticsTab
           quiz={quiz}
           papers={visiblePapers}
           provisionalBanner={provisionalBanner}
-          onGoToPapers={() => setActiveTab("papers")}
-          onUploadPapers={handleTriggerUpload}
+          onUploadPapers={keyUnset ? undefined : handleTriggerUpload}
         />
       )}
 
@@ -567,7 +536,7 @@ export default function QuizDetailPage() {
           quiz={quiz}
           papers={visiblePapers}
           provisionalBanner={provisionalBanner}
-          onUploadPapers={handleTriggerUpload}
+          onUploadPapers={keyUnset ? undefined : handleTriggerUpload}
         />
       )}
 
@@ -641,46 +610,19 @@ export default function QuizDetailPage() {
       </Dialog>
 
       <Dialog
-        open={
-          pendingTab !== null || pendingHref !== null || pendingAction !== null
-        }
+        open={dirtyGuard.dialogOpen}
         title="Discard unsaved answer key changes?"
         description="You have unsaved changes to the answer key. Leaving now will discard them."
         confirmLabel="Discard changes"
         confirmVariant="danger"
-        onConfirm={() => {
-          const targetTab = pendingTab;
-          const targetHref = pendingHref;
-          const targetAction = pendingAction;
-          const shouldUpload = pendingUploadAfterDiscard;
-          setPendingTab(null);
-          setPendingHref(null);
-          setPendingAction(null);
-          setPendingUploadAfterDiscard(false);
-          setKeyDirty(false);
-          if (targetAction) {
-            targetAction();
-            return;
-          }
-          if (targetHref) {
-            router.push(targetHref);
-            return;
-          }
-          if (targetTab) setActiveTab(targetTab);
-          if (shouldUpload) triggerUploadFileInput();
-        }}
-        onClose={() => {
-          setPendingTab(null);
-          setPendingHref(null);
-          setPendingAction(null);
-          setPendingUploadAfterDiscard(false);
-        }}
+        onConfirm={dirtyGuard.confirmDiscard}
+        onClose={dirtyGuard.cancelDiscard}
       />
 
       <Dialog
         open={deleteQuizOpen}
         title={`Delete quiz "${quiz.name}"?`}
-        description={`Removes "${quiz.name}" (${questionCount} questions) and its ${papers.length} graded ${papers.length === 1 ? "paper" : "papers"} from disk.`}
+        description={`Removes "${quiz.name}" (${questionCount} questions) and its ${papers.length} graded ${papers.length === 1 ? "paper" : "papers"} from this workspace.`}
         confirmLabel="Delete quiz"
         confirmVariant="danger"
         busy={deletingQuiz}

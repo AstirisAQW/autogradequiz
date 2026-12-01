@@ -13,20 +13,18 @@ import { FormField, SelectInput, TextInput } from "@/components/ui/Field";
 import { DocumentIcon, WarningIcon } from "@/components/ui/Icons";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage } from "@/lib/api";
-import { formatHumanDate, todayLocalIso } from "@/lib/format";
+import {
+  formatHumanDate,
+  getErrorMessage,
+  todayLocalIso,
+} from "@/lib/domain/format";
 import {
   TEMPLATE_QUESTION_COUNTS,
-  type TemplateId,
-} from "@/lib/types";
-import {
-  deleteQuiz,
-  getRoster,
-  listQuizSummaries,
-  saveQuiz,
   type ClassWithCount,
   type QuizSummary,
-} from "@/lib/workspace";
+  type TemplateId,
+} from "@/lib/domain/schema";
+import { workspaceStore } from "@/lib/features/workspace";
 
 type QuizSortMode = "date" | "name" | "papers";
 
@@ -58,16 +56,12 @@ export default function QuizzesHomePage() {
   const [deleteTarget, setDeleteTarget] = useState<QuizSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const loadQuizzesPage = useCallback(async () => {
+  const loadQuizzesPage = useCallback(() => {
     setLoading(true);
     setLoadError(null);
     try {
-      const [quizList, roster] = await Promise.all([
-        listQuizSummaries(),
-        getRoster(),
-      ]);
-      setQuizzes(quizList);
-      setClasses(roster.classes);
+      setQuizzes(workspaceStore.listQuizSummaries());
+      setClasses(workspaceStore.getRoster().classes);
     } catch (err) {
       setLoadError(getErrorMessage(err, "Could not load quizzes."));
     } finally {
@@ -78,7 +72,7 @@ export default function QuizzesHomePage() {
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
-      if (active) void loadQuizzesPage();
+      if (active) loadQuizzesPage();
     });
     return () => {
       active = false;
@@ -109,7 +103,7 @@ export default function QuizzesHomePage() {
 
   const nameError = !quizName.trim() ? "Enter a quiz name" : null;
 
-  async function handleSubmitQuiz(e: React.FormEvent) {
+  function handleSubmitQuiz(e: React.FormEvent) {
     e.preventDefault();
     setQuizNameTouched(true);
     if (nameError) {
@@ -120,7 +114,7 @@ export default function QuizzesHomePage() {
     setSavingQuiz(true);
     try {
       if (editingQuiz) {
-        const updated = await saveQuiz({
+        const updated = workspaceStore.saveQuiz({
           id: editingQuiz.id,
           name: quizName.trim(),
           templateId: editingQuiz.templateId,
@@ -133,12 +127,12 @@ export default function QuizzesHomePage() {
           keyVersions: editingQuiz.keyVersions,
         });
         setQuizModalOpen(false);
-        await loadQuizzesPage();
+        loadQuizzesPage();
         pushToast(`Updated "${updated.name}".`, "success");
       } else {
         const questionCount = TEMPLATE_QUESTION_COUNTS[templateId];
         const defaultKey = Array<string>(questionCount).fill("");
-        const created = await saveQuiz({
+        const created = workspaceStore.saveQuiz({
           name: quizName.trim(),
           templateId,
           date: quizDate,
@@ -158,14 +152,14 @@ export default function QuizzesHomePage() {
     }
   }
 
-  async function handleDeleteQuizConfirm() {
+  function handleDeleteQuizConfirm() {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
       const deletedName = deleteTarget.name;
-      await deleteQuiz(deleteTarget.id);
+      workspaceStore.deleteQuiz(deleteTarget.id);
       setDeleteTarget(null);
-      await loadQuizzesPage();
+      loadQuizzesPage();
       pushToast(`Deleted "${deletedName}".`, "success");
     } catch (err) {
       pushToast(getErrorMessage(err, "Could not delete quiz."), "error");
@@ -404,7 +398,7 @@ export default function QuizzesHomePage() {
           icon={<WarningIcon />}
           title="Could not load quizzes"
           description={loadError}
-          nextStep="Make sure the backend server is running, then select Try again."
+          nextStep="Try reloading this workspace."
           action={
             <Button
               variant="primary"
@@ -560,7 +554,7 @@ export default function QuizzesHomePage() {
       <Dialog
         open={deleteTarget !== null}
         title={`Delete quiz "${deleteTarget?.name ?? ""}"?`}
-        description={`Removes "${deleteTarget?.name ?? ""}" (${deleteTarget?.answerKey.length ?? 0} questions) and its ${deleteTarget?.paperCount ?? 0} graded papers from disk.`}
+        description={`Removes "${deleteTarget?.name ?? ""}" (${deleteTarget?.answerKey.length ?? 0} questions) and its ${deleteTarget?.paperCount ?? 0} graded papers from this workspace.`}
         confirmLabel="Delete quiz"
         confirmVariant="danger"
         busy={deleting}

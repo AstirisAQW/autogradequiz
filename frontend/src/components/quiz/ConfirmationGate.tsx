@@ -12,7 +12,6 @@ interface ConfirmationGateProps {
   unconfirmedCount: number;
   quizId: string;
   onUploadPapers?: () => void;
-  onGoToPapers?: () => void;
 }
 
 export function ConfirmationGate({
@@ -23,7 +22,6 @@ export function ConfirmationGate({
   unconfirmedCount,
   quizId,
   onUploadPapers,
-  onGoToPapers,
 }: ConfirmationGateProps) {
   return (
     <Card className="space-y-4">
@@ -61,12 +59,6 @@ export function ConfirmationGate({
         <div>
           <Button variant="primary" onClick={onUploadPapers}>
             Upload papers
-          </Button>
-        </div>
-      ) : onGoToPapers ? (
-        <div>
-          <Button variant="primary" onClick={onGoToPapers}>
-            Open papers
           </Button>
         </div>
       ) : null}

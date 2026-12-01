@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
 import { AnswerDetailDialog } from "@/components/quiz/AnswerDetailDialog";
 import { AnswerKeyGrid } from "@/components/quiz/AnswerKeyGrid";
 import { ActionMenu } from "@/components/ui/ActionMenu";
@@ -10,82 +9,14 @@ import { Dialog } from "@/components/ui/Dialog";
 import { FormField, TextInput } from "@/components/ui/Field";
 import { WarningIcon } from "@/components/ui/Icons";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage, scanKeyFromImage } from "@/lib/api";
-import { collectAllQuizTags } from "@/lib/tagReport";
-import { ANSWER_CHOICES, type TemplateId } from "@/lib/types";
-import {
-  KEY_VERSION_IDS,
-  saveQuiz,
-  type KeyVersionData,
-  type KeyVersionId,
-  type QuestionRule,
-  type Quiz,
-} from "@/lib/workspace";
-
-interface VersionDraft {
-  answerKey: string[];
-  points: number[];
-  questionRules: QuestionRule[];
-}
+import { useAnswerKeyDrafts } from "@/hooks/useAnswerKeyDrafts";
+import type { Quiz } from "@/lib/domain/schema";
 
 export interface AnswerKeyTabProps {
   quiz: Quiz;
   paperCount: number;
   onDirtyChange?: (dirty: boolean) => void;
-  onSaved: () => Promise<void>;
-}
-
-function normalizeRulesList(
-  count: number,
-  raw?: QuestionRule[],
-): QuestionRule[] {
-  return Array.from({ length: count }, (_, i) => {
-    const r = raw?.[i];
-    if (!r) return {};
-    return {
-      ...(r.alternateAnswers?.length
-        ? {
-            alternateAnswers: r.alternateAnswers.map((a) => ({
-              choice: a.choice,
-              points: a.points,
-            })),
-          }
-        : {}),
-      ...(r.incorrectPoints !== undefined
-        ? { incorrectPoints: r.incorrectPoints }
-        : {}),
-      ...(r.tags?.length ? { tags: [...r.tags] } : {}),
-    };
-  });
-}
-
-function buildInitialDrafts(
-  quiz: Quiz,
-): Partial<Record<KeyVersionId, VersionDraft>> {
-  const n = quiz.answerKey.length;
-  const defaultPts =
-    quiz.points?.length === n ? [...quiz.points] : Array<number>(n).fill(1);
-  const out: Partial<Record<KeyVersionId, VersionDraft>> = {
-    A: {
-      answerKey: [...quiz.answerKey],
-      points: [...defaultPts],
-      questionRules: normalizeRulesList(n, quiz.questionRules),
-    },
-  };
-  for (const ver of ["B", "C", "D"] as const) {
-    const verData = quiz.keyVersions?.[ver];
-    if (verData) {
-      out[ver] = {
-        answerKey: [...verData.answerKey],
-        points:
-          verData.points?.length === n
-            ? [...verData.points]
-            : [...defaultPts],
-        questionRules: normalizeRulesList(n, verData.questionRules),
-      };
-    }
-  }
-  return out;
+  onSaved: () => void | Promise<void>;
 }
 
 export function AnswerKeyTab({
@@ -95,300 +26,48 @@ export function AnswerKeyTab({
   onSaved,
 }: AnswerKeyTabProps) {
   const { push: pushToast } = useToast();
-  const questionCount = quiz.answerKey.length;
-
-  const initialDrafts = useMemo(() => buildInitialDrafts(quiz), [quiz]);
-  const initialSnapshot = useMemo(
-    () => JSON.stringify(initialDrafts),
-    [initialDrafts],
-  );
-
-  const [versionsDraft, setVersionsDraft] = useState<
-    Partial<Record<KeyVersionId, VersionDraft>>
-  >(() => initialDrafts);
-  const [activeVersion, setActiveVersion] = useState<KeyVersionId>("A");
-  const [savingKey, setSavingKey] = useState(false);
-  const [scanningKey, setScanningKey] = useState(false);
-  const keyFileRef = useRef<HTMLInputElement | null>(null);
-
-  const [detailQuestionIdx, setDetailQuestionIdx] = useState<number | null>(
-    null,
-  );
-  const [bulkPointsOpen, setBulkPointsOpen] = useState(false);
-  const [bulkPointsStr, setBulkPointsStr] = useState("1");
-  const [bulkPointsTouched, setBulkPointsTouched] = useState(false);
-  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
-
-  const enabledVersions = KEY_VERSION_IDS.filter(
-    (v) => versionsDraft[v] !== undefined,
-  );
-  const effectiveActiveVersion: KeyVersionId = versionsDraft[activeVersion]
-    ? activeVersion
-    : "A";
-  const activeDraft = versionsDraft[effectiveActiveVersion]!;
-
-  const isDirty = useMemo(
-    () => JSON.stringify(versionsDraft) !== initialSnapshot,
-    [versionsDraft, initialSnapshot],
-  );
-
-  useEffect(() => {
-    onDirtyChange?.(isDirty);
-  }, [isDirty, onDirtyChange]);
-
-  const allTagSuggestions = useMemo(() => {
-    const tagSet = new Set<string>(collectAllQuizTags(quiz));
-    for (const ver of enabledVersions) {
-      for (const rule of versionsDraft[ver]?.questionRules ?? []) {
-        for (const tag of rule.tags ?? []) {
-          if (tag.trim()) tagSet.add(tag.trim());
-        }
-      }
-    }
-    return Array.from(tagSet).sort((a, b) => a.localeCompare(b));
-  }, [quiz, enabledVersions, versionsDraft]);
-
-  function updateActiveDraft(updater: (prev: VersionDraft) => VersionDraft) {
-    setVersionsDraft((prev) => {
-      const curr = prev[effectiveActiveVersion];
-      if (!curr) return prev;
-      return {
-        ...prev,
-        [effectiveActiveVersion]: updater(curr),
-      };
-    });
-  }
-
-  function handleAddKeyVersion() {
-    const nextVer = (["B", "C", "D"] as const).find(
-      (v) => versionsDraft[v] === undefined,
-    );
-    if (!nextVer) return;
-    const primary = versionsDraft.A!;
-    setVersionsDraft((prev) => ({
-      ...prev,
-      [nextVer]: {
-        answerKey: [...primary.answerKey],
-        points: [...primary.points],
-        questionRules: normalizeRulesList(questionCount, primary.questionRules),
-      },
-    }));
-    setActiveVersion(nextVer);
-    pushToast(
-      `Added Key ${nextVer} copied from Key A. Edit differences then save.`,
-      "info",
-    );
-  }
-
-  function handleRemoveVersion(ver: KeyVersionId) {
-    if (ver === "A") return;
-    const removedDraft = versionsDraft[ver];
-    setVersionsDraft((prev) => {
-      const next = { ...prev };
-      delete next[ver];
-      return next;
-    });
-    if (effectiveActiveVersion === ver) {
-      setActiveVersion("A");
-    }
-    if (removedDraft) {
-      pushToast(`Removed Key ${ver}.`, "info", {
-        actionLabel: "Undo",
-        onAction: () => {
-          setVersionsDraft((prev) => ({ ...prev, [ver]: removedDraft }));
-          setActiveVersion(ver);
-          pushToast(`Restored Key ${ver}.`, "success");
-        },
-      });
-    }
-  }
-
-  function handleConfirmClearAll() {
-    const targetVer = effectiveActiveVersion;
-    const previousEntries = [...activeDraft.answerKey];
-    setVersionsDraft((prev) => {
-      const curr = prev[targetVer];
-      if (!curr) return prev;
-      return {
-        ...prev,
-        [targetVer]: {
-          ...curr,
-          answerKey: Array<string>(questionCount).fill(""),
-        },
-      };
-    });
-    setClearConfirmOpen(false);
-    pushToast(`Cleared all answers in Key ${targetVer}.`, "info", {
-      actionLabel: "Undo",
-      onAction: () => {
-        setVersionsDraft((prev) => {
-          const existing = prev[targetVer];
-          if (!existing) return prev;
-          return {
-            ...prev,
-            [targetVer]: { ...existing, answerKey: previousEntries },
-          };
-        });
-        setActiveVersion(targetVer);
-        pushToast(`Restored Key ${targetVer} answers.`, "success");
-      },
-    });
-  }
-
-  function handleFillRepeatingPattern() {
-    const targetVer = effectiveActiveVersion;
-    const previousEntries = [...activeDraft.answerKey];
-    const nextEntries = Array.from(
-      { length: questionCount },
-      (_, idx) => ANSWER_CHOICES[idx % ANSWER_CHOICES.length],
-    );
-    setVersionsDraft((prev) => {
-      const curr = prev[targetVer];
-      if (!curr) return prev;
-      return {
-        ...prev,
-        [targetVer]: { ...curr, answerKey: nextEntries },
-      };
-    });
-    if (previousEntries.some((entry) => entry !== "")) {
-      pushToast(`Filled Key ${targetVer} with repeating A, B, C, D, E.`, "info", {
-        actionLabel: "Undo",
-        onAction: () => {
-          setVersionsDraft((prev) => {
-            const existing = prev[targetVer];
-            if (!existing) return prev;
-            return {
-              ...prev,
-              [targetVer]: { ...existing, answerKey: previousEntries },
-            };
-          });
-          setActiveVersion(targetVer);
-          pushToast(`Restored Key ${targetVer} answers.`, "success");
-        },
-      });
-    }
-  }
-
-  function handleDiscardChanges() {
-    setVersionsDraft(buildInitialDrafts(quiz));
-    if (!quiz.keyVersions?.[activeVersion]) {
-      setActiveVersion("A");
-    }
-    pushToast("Discarded unsaved answer key changes.");
-  }
-
-  async function handleScanMasterKey(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (keyFileRef.current) keyFileRef.current.value = "";
-    if (!file || scanningKey) return;
-    setScanningKey(true);
-    try {
-      const scanned = await scanKeyFromImage(
-        quiz.templateId as TemplateId,
-        file,
-      );
-      updateActiveDraft((curr) => ({
-        ...curr,
-        answerKey: scanned.answer_key,
-      }));
-      if (scanned.flagged_questions.length > 0) {
-        pushToast(
-          `Scanned key with ${scanned.flagged_questions.length} unclear question(s). Review before saving.`,
-          "info",
-        );
-      } else {
-        pushToast(
-          `Answer key scanned into Key ${effectiveActiveVersion}. Select Save answer key to apply.`,
-          "success",
-        );
-      }
-    } catch (err) {
-      pushToast(getErrorMessage(err, "Could not scan master key image."), "error");
-    } finally {
-      setScanningKey(false);
-    }
-  }
-
-  const bulkVal = Number(bulkPointsStr);
-  const bulkPointsError =
-    bulkPointsStr.trim() === "" || !Number.isFinite(bulkVal) || bulkVal < 0
-      ? "Points must be a non-negative number (e.g. 0.5, 1, 2.5)."
-      : null;
-
-  function handleApplyBulkPoints() {
-    setBulkPointsTouched(true);
-    if (bulkPointsError) return;
-    updateActiveDraft((curr) => ({
-      ...curr,
-      points: Array<number>(questionCount).fill(bulkVal),
-    }));
-    setBulkPointsOpen(false);
-  }
-
-  async function handleSaveAnswerKey() {
-    if (savingKey) return;
-    for (const ver of enabledVersions) {
-      const draft = versionsDraft[ver];
-      if (!draft || draft.answerKey.some((entry) => !entry)) {
-        setActiveVersion(ver);
-        pushToast(
-          `Select an answer for every question in Key ${ver} before saving.`,
-          "error",
-        );
-        return;
-      }
-    }
-
-    const primary = versionsDraft.A!;
-    const keyVersionsPayload: Partial<Record<KeyVersionId, KeyVersionData>> =
-      {};
-    for (const ver of ["B", "C", "D"] as const) {
-      const draft = versionsDraft[ver];
-      if (draft) {
-        keyVersionsPayload[ver] = {
-          answerKey: draft.answerKey,
-          points: draft.points,
-          questionRules: draft.questionRules,
-        };
-      }
-    }
-
-    setSavingKey(true);
-    try {
-      await saveQuiz({
-        id: quiz.id,
-        name: quiz.name,
-        templateId: quiz.templateId,
-        date: quiz.date,
-        classIds: quiz.classIds,
-        tags: quiz.tags,
-        answerKey: primary.answerKey,
-        points: primary.points,
-        questionRules: primary.questionRules,
-        keyVersions: keyVersionsPayload,
-      });
-      await onSaved();
-      pushToast(
-        paperCount > 0
-          ? `Saved answer key and regraded ${paperCount} ${paperCount === 1 ? "paper" : "papers"}.`
-          : "Saved answer key.",
-        "success",
-      );
-    } catch (err) {
-      pushToast(getErrorMessage(err, "Could not save answer key."), "error");
-    } finally {
-      setSavingKey(false);
-    }
-  }
-
-  const anyIncomplete = enabledVersions.some((v) =>
-    versionsDraft[v]?.answerKey.some((entry) => !entry),
-  );
-
-  const canAddMoreKeys = enabledVersions.length < KEY_VERSION_IDS.length;
-  const nextVer = (["B", "C", "D"] as const).find(
-    (v) => versionsDraft[v] === undefined,
-  );
+  const {
+    questionCount,
+    enabledVersions,
+    effectiveActiveVersion,
+    activeDraft,
+    isDirty,
+    savingKey,
+    scanningKey,
+    keyFileRef,
+    detailQuestionIdx,
+    setDetailQuestionIdx,
+    bulkPointsOpen,
+    setBulkPointsOpen,
+    bulkPointsStr,
+    setBulkPointsStr,
+    bulkPointsTouched,
+    setBulkPointsTouched,
+    bulkPointsError,
+    clearConfirmOpen,
+    setClearConfirmOpen,
+    allTagSuggestions,
+    anyIncomplete,
+    canAddMoreKeys,
+    nextVer,
+    setActiveVersion,
+    updateActiveDraft,
+    handleAddKeyVersion,
+    handleRemoveVersion,
+    handleConfirmClearAll,
+    handleFillRepeatingPattern,
+    handleDiscardChanges,
+    handleScanMasterKey,
+    handleApplyBulkPoints,
+    handleSaveQuestionDetail,
+    handleSaveAnswerKey,
+  } = useAnswerKeyDrafts({
+    quiz,
+    paperCount,
+    onDirtyChange,
+    onSaved,
+    pushToast,
+  });
 
   return (
     <Card className="space-y-4">
@@ -468,7 +147,8 @@ export function AnswerKeyTab({
                       id: "remove-version",
                       label: `Remove Key ${effectiveActiveVersion}`,
                       variant: "danger" as const,
-                      onClick: () => handleRemoveVersion(effectiveActiveVersion),
+                      onClick: () =>
+                        handleRemoveVersion(effectiveActiveVersion),
                     },
                   ]
                 : []),
@@ -575,22 +255,7 @@ export function AnswerKeyTab({
             : undefined
         }
         tagSuggestions={allTagSuggestions}
-        onSave={({ entry, primaryPoints, rule }) => {
-          if (detailQuestionIdx === null) return;
-          updateActiveDraft((curr) => ({
-            ...curr,
-            answerKey: curr.answerKey.map((val, idx) =>
-              idx === detailQuestionIdx ? entry : val,
-            ),
-            points: curr.points.map((val, idx) =>
-              idx === detailQuestionIdx ? primaryPoints : val,
-            ),
-            questionRules: curr.questionRules.map((val, idx) =>
-              idx === detailQuestionIdx ? rule : val,
-            ),
-          }));
-          setDetailQuestionIdx(null);
-        }}
+        onSave={handleSaveQuestionDetail}
         onClose={() => setDetailQuestionIdx(null)}
       />
 

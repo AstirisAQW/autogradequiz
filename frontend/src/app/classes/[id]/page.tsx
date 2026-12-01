@@ -19,18 +19,18 @@ import { DocumentIcon, UsersIcon, WarningIcon } from "@/components/ui/Icons";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage } from "@/lib/api";
-import { formatHumanDate } from "@/lib/format";
+import { formatHumanDate, getErrorMessage } from "@/lib/domain/format";
 import {
+  filterAndSortStudents,
   generateUniqueStudentCode,
-  getClassDetail,
-  getRoster,
-  saveStudent,
-  type ClassDetail,
-  type ClassWithCount,
-  type QuizSummary,
-  type Student,
-} from "@/lib/workspace";
+} from "@/lib/domain/rosterRules";
+import type {
+  ClassDetail,
+  ClassWithCount,
+  QuizSummary,
+  Student,
+} from "@/lib/domain/schema";
+import { workspaceStore } from "@/lib/features/workspace";
 
 type DetailTab = "students" | "quizzes";
 type StudentSortBy = "lastName" | "firstName" | "studentCode";
@@ -64,14 +64,12 @@ export default function ClassDetailPage() {
   const [suggestedCode, setSuggestedCode] = useState("");
   const [drawerNonce, setDrawerNonce] = useState(0);
 
-  const loadClassDetail = useCallback(async () => {
+  const loadClassDetail = useCallback(() => {
     setLoading(true);
     setLoadError(null);
     try {
-      const [classData, roster] = await Promise.all([
-        getClassDetail(classId),
-        getRoster(),
-      ]);
+      const classData = workspaceStore.getClassDetail(classId);
+      const roster = workspaceStore.getRoster();
       if (!classData) {
         setDetail(null);
         setNotFound(true);
@@ -91,7 +89,7 @@ export default function ClassDetailPage() {
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
-      if (active) void loadClassDetail();
+      if (active) loadClassDetail();
     });
     return () => {
       active = false;
@@ -103,37 +101,11 @@ export default function ClassDetailPage() {
     [allClasses],
   );
 
-  const filteredStudents = useMemo(() => {
-    if (!detail) return [];
-    const q = search.trim().toLowerCase();
-    return detail.students
-      .filter((stu) => {
-        if (!q) return true;
-        return (
-          stu.firstName.toLowerCase().includes(q) ||
-          stu.lastName.toLowerCase().includes(q) ||
-          stu.studentCode.toLowerCase().includes(q) ||
-          stu.externalRef.toLowerCase().includes(q)
-        );
-      })
-      .sort(
-        (a, b) =>
-          a[sortBy].localeCompare(b[sortBy], undefined, {
-            numeric: true,
-            sensitivity: "base",
-          }) ||
-          a.lastName.localeCompare(b.lastName, undefined, {
-            sensitivity: "base",
-          }) ||
-          a.firstName.localeCompare(b.firstName, undefined, {
-            sensitivity: "base",
-          }) ||
-          a.studentCode.localeCompare(b.studentCode, undefined, {
-            numeric: true,
-            sensitivity: "base",
-          }),
-      );
-  }, [detail, search, sortBy]);
+  const filteredStudents = useMemo(
+    () =>
+      detail ? filterAndSortStudents(detail.students, { search, sortBy }) : [],
+    [detail, search, sortBy],
+  );
 
   function openNewStudentDrawer() {
     setEditingStudent(null);
@@ -148,13 +120,13 @@ export default function ClassDetailPage() {
     setDrawerOpen(true);
   }
 
-  async function handleRemoveStudentFromClass(stu: Student) {
+  function handleRemoveStudentFromClass(stu: Student) {
     if (!detail || updatingStudentId !== null) return;
     const targetClass = detail.class;
-    const previousClassIds = [...stu.classIds];
+    const sessionVersionAtRemove = workspaceStore.getSessionVersion();
     setUpdatingStudentId(stu.id);
     try {
-      await saveStudent({
+      workspaceStore.saveStudent({
         id: stu.id,
         studentCode: stu.studentCode,
         firstName: stu.firstName,
@@ -162,25 +134,36 @@ export default function ClassDetailPage() {
         externalRef: stu.externalRef,
         classIds: stu.classIds.filter((id) => id !== targetClass.id),
       });
-      await loadClassDetail();
+      loadClassDetail();
       pushToast(
         `Removed ${stu.firstName} ${stu.lastName} from ${targetClass.name}.`,
         "info",
         {
           actionLabel: "Undo",
-          onAction: async () => {
+          onAction: () => {
+            if (
+              workspaceStore.getSessionVersion() !== sessionVersionAtRemove
+            ) {
+              return;
+            }
             try {
-              await saveStudent({
-                id: stu.id,
-                studentCode: stu.studentCode,
-                firstName: stu.firstName,
-                lastName: stu.lastName,
-                externalRef: stu.externalRef,
-                classIds: previousClassIds,
+              const current = workspaceStore
+                .getRoster()
+                .students.find((s) => s.id === stu.id);
+              if (!current) return;
+              workspaceStore.saveStudent({
+                id: current.id,
+                studentCode: current.studentCode,
+                firstName: current.firstName,
+                lastName: current.lastName,
+                externalRef: current.externalRef,
+                classIds: Array.from(
+                  new Set([...current.classIds, targetClass.id]),
+                ),
               });
-              await loadClassDetail();
+              loadClassDetail();
               pushToast(
-                `Restored ${stu.firstName} ${stu.lastName} to ${targetClass.name}.`,
+                `Restored ${current.firstName} ${current.lastName} to ${targetClass.name}.`,
                 "success",
               );
             } catch (err) {
@@ -217,7 +200,7 @@ export default function ClassDetailPage() {
           icon={<WarningIcon />}
           title="Could not load class"
           description={loadError}
-          nextStep="Confirm the backend server is running and try again."
+          nextStep="Try reloading this workspace."
           action={
             <Button variant="primary" onClick={() => void loadClassDetail()}>
               Try again

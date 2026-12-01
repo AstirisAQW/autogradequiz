@@ -2,52 +2,54 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { getErrorMessage } from "@/lib/api";
+import {
+  WorkspaceGuideDialog,
+  useCanPickFolder,
+} from "@/components/WorkspaceGuideDialog";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { FormField, SelectInput, TextInput } from "@/components/ui/Field";
+import { FormField, TextInput } from "@/components/ui/Field";
 import { ChevronDownIcon, FolderIcon } from "@/components/ui/Icons";
 import { useToast } from "@/components/ui/Toast";
-import {
-  createFolder,
-  deleteFolder,
-  renameFolder,
-  setActiveFolder,
-  validateFolderName,
-  type FolderSummary,
-} from "@/lib/workspace";
+import { downloadBlob } from "@/lib/adapters/browserDownload";
+import { pickWorkspaceDirectory } from "@/lib/adapters/workspaceFolder";
+import { getErrorMessage } from "@/lib/domain/format";
+import { validateFolderName } from "@/lib/domain/rosterRules";
+import type { FolderSummary } from "@/lib/domain/schema";
+import { workspaceStore } from "@/lib/features/workspace";
 
 interface FolderSwitcherProps {
-  activeFolder: string;
-  folders: FolderSummary[];
-  onRefreshFolders: () => Promise<void>;
+  summary: FolderSummary;
+  onWorkspaceUpdated: () => void;
 }
 
+type PendingReplaceAction = "new" | "open-folder" | "close" | null;
+
 export function FolderSwitcher({
-  activeFolder,
-  folders,
-  onRefreshFolders,
+  summary,
+  onWorkspaceUpdated,
 }: FolderSwitcherProps) {
   const router = useRouter();
   const { push: pushToast } = useToast();
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const canPickFolder = useCanPickFolder();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [savingFolder, setSavingFolder] = useState(false);
 
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newTouched, setNewTouched] = useState(false);
-  const [copyFrom, setCopyFrom] = useState("");
   const [newError, setNewError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
 
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [renameTouched, setRenameTouched] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState(false);
 
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [discardAction, setDiscardAction] =
+    useState<PendingReplaceAction>(null);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -67,16 +69,16 @@ export function FolderSwitcher({
     };
   }, [menuOpen]);
 
-  const activeSummary = folders.find((f) => f.name === activeFolder);
-  const newClientErr = validateFolderName(newName, folders);
+  const activeName = summary.name;
+  const linkedFolderName = summary.linkedFolderName ?? null;
+  const isDirty = Boolean(summary.isDirty);
+
+  const newClientErr = validateFolderName(newName);
   const visibleNewErr = newError ?? (newTouched ? newClientErr : null);
 
-  const renameClientErr = validateFolderName(
-    renameValue,
-    folders,
-    activeFolder,
-  );
-  const visibleRenameErr = renameError ?? (renameTouched ? renameClientErr : null);
+  const renameClientErr = validateFolderName(renameValue);
+  const visibleRenameErr =
+    renameError ?? (renameTouched ? renameClientErr : null);
 
   function runWithNavigationGuard(proceed: () => void) {
     const event = new CustomEvent("agq:before-navigate", {
@@ -88,98 +90,215 @@ export function FolderSwitcher({
     }
   }
 
-  function handleSwitchFolder(name: string) {
+  function handleSaveWorkspaceJson() {
     setMenuOpen(false);
-    if (name === activeFolder) return;
-    runWithNavigationGuard(() => {
-      setActiveFolder(name);
+    try {
+      const exported = workspaceStore.exportWorkspaceJson();
+      downloadBlob(exported.blob, exported.filename);
+      onWorkspaceUpdated();
+      pushToast(
+        `Saved ${exported.filename} — place it in your workspace folder to replace the old file.`,
+        "success",
+      );
+    } catch (err) {
+      pushToast(getErrorMessage(err, "Could not save workspace."), "error");
+    }
+  }
+
+  async function handleSaveToFolder(chooseNewFolder = false) {
+    if (savingFolder) return;
+    if (!canPickFolder) {
+      handleSaveWorkspaceJson();
+      return;
+    }
+    setMenuOpen(false);
+    setSavingFolder(true);
+    try {
+      const needsPicker =
+        chooseNewFolder || !workspaceStore.hasLinkedFolder();
+      const targetDir = needsPicker
+        ? await pickWorkspaceDirectory()
+        : undefined;
+      if (needsPicker && !targetDir) {
+        return;
+      }
+      const saved = await workspaceStore.saveToLinkedFolder(
+        targetDir ?? undefined,
+      );
+      onWorkspaceUpdated();
+      pushToast(`Saved workspace to folder "${saved.folderName}".`, "success");
+    } catch (err) {
+      pushToast(
+        getErrorMessage(err, "Could not save workspace to folder."),
+        "error",
+      );
+    } finally {
+      setSavingFolder(false);
+    }
+  }
+
+  async function handleOpenFolderAction() {
+    if (!canPickFolder) {
+      folderInputRef.current?.click();
+      return;
+    }
+    try {
+      const dir = await pickWorkspaceDirectory();
+      if (!dir) return;
+      const { summary: opened } =
+        await workspaceStore.openWorkspaceDirectory(dir);
+      onWorkspaceUpdated();
       router.push("/");
+      pushToast(`Opened folder "${opened.name}".`, "success");
+    } catch (err) {
+      pushToast(
+        getErrorMessage(err, "Could not open workspace folder."),
+        "error",
+      );
+    }
+  }
+
+  async function handleFolderFilesSelected(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (folderInputRef.current) folderInputRef.current.value = "";
+    if (files.length === 0) return;
+    try {
+      const { summary: opened } =
+        await workspaceStore.openWorkspaceFileList(files);
+      onWorkspaceUpdated();
+      router.push("/");
+      pushToast(`Opened folder "${opened.name}".`, "success");
+    } catch (err) {
+      pushToast(
+        getErrorMessage(err, "Could not open workspace folder."),
+        "error",
+      );
+    }
+  }
+
+  function executeReplaceAction(action: Exclude<PendingReplaceAction, null>) {
+    if (action === "new") {
+      setNewName("");
+      setNewTouched(false);
+      setNewError(null);
+      setNewOpen(true);
+    } else if (action === "open-folder") {
+      void handleOpenFolderAction();
+    } else if (action === "close") {
+      workspaceStore.closeWorkspace();
+      onWorkspaceUpdated();
+      router.push("/");
+    }
+  }
+
+  function requestReplaceAction(action: Exclude<PendingReplaceAction, null>) {
+    setMenuOpen(false);
+    runWithNavigationGuard(() => {
+      if (isDirty) {
+        setDiscardAction(action);
+      } else {
+        executeReplaceAction(action);
+      }
     });
   }
 
-  async function handleCreateSubmit(e: React.FormEvent) {
+  function handleCreateSubmit(e: React.FormEvent) {
     e.preventDefault();
     setNewTouched(true);
-    if (newClientErr || creating) return;
-    setCreating(true);
+    if (newClientErr) return;
     setNewError(null);
     try {
-      const created = await createFolder(newName.trim(), copyFrom || undefined);
-      setActiveFolder(created.name);
+      const created = workspaceStore.createWorkspace(newName.trim());
       setNewOpen(false);
       setNewName("");
-      setCopyFrom("");
       setNewTouched(false);
-      await onRefreshFolders();
+      onWorkspaceUpdated();
       router.push("/");
-      pushToast(`Switched to folder "${created.name}".`, "success");
+      pushToast(`Started new workspace "${created.name}".`, "success");
     } catch (err) {
-      setNewError(getErrorMessage(err, "Could not create folder."));
-    } finally {
-      setCreating(false);
+      setNewError(getErrorMessage(err, "Could not create workspace."));
     }
   }
 
-  async function handleRenameSubmit(e: React.FormEvent) {
+  function handleRenameSubmit(e: React.FormEvent) {
     e.preventDefault();
     setRenameTouched(true);
-    if (renameClientErr || renaming) return;
-    setRenaming(true);
+    if (renameClientErr) return;
     setRenameError(null);
     try {
-      const updated = await renameFolder(activeFolder, renameValue.trim());
+      const updated = workspaceStore.renameWorkspace(renameValue.trim());
       setRenameOpen(false);
       setRenameTouched(false);
-      await onRefreshFolders();
-      pushToast(`Renamed folder to "${updated.name}".`, "success");
+      onWorkspaceUpdated();
+      pushToast(`Renamed workspace to "${updated.name}".`, "success");
     } catch (err) {
-      setRenameError(getErrorMessage(err, "Could not rename folder."));
-    } finally {
-      setRenaming(false);
+      setRenameError(getErrorMessage(err, "Could not rename workspace."));
     }
   }
 
-  async function handleDeleteConfirm() {
-    if (deleting) return;
-    setDeleting(true);
-    try {
-      const target = activeFolder;
-      await deleteFolder(target);
-      setDeleteOpen(false);
-      await onRefreshFolders();
-      router.push("/");
-      pushToast(`Deleted folder "${target}".`, "info");
-    } catch (err) {
-      pushToast(getErrorMessage(err, "Could not delete folder."), "error");
-    } finally {
-      setDeleting(false);
-    }
-  }
+  const saveButtonLabel = savingFolder
+    ? "Saving..."
+    : !canPickFolder
+      ? isDirty
+        ? "Save workspace.json*"
+        : "Save workspace.json"
+      : linkedFolderName
+        ? isDirty
+          ? "Save to folder*"
+          : "Save to folder"
+        : isDirty
+          ? "Save to folder...*"
+          : "Save to folder...";
 
   return (
     <>
+      <input
+        ref={(el) => {
+          folderInputRef.current = el;
+          if (el) {
+            el.setAttribute("webkitdirectory", "");
+            el.setAttribute("directory", "");
+          }
+        }}
+        type="file"
+        multiple
+        onChange={(e) => void handleFolderFilesSelected(e)}
+        className="sr-only"
+      />
+
       <div
         ref={menuRef}
-        className="relative rounded-xl border border-white/15 bg-[var(--sidebar-surface)] p-1"
+        className="relative space-y-1.5 rounded-xl border border-white/15 bg-[var(--sidebar-surface)] p-1.5"
       >
         <button
           type="button"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((v) => !v)}
-          className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-white transition-colors hover:bg-[var(--sidebar-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-          title={`Folder: ${activeFolder}`}
+          className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-white transition-colors hover:bg-[var(--sidebar-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          title={
+            linkedFolderName
+              ? `Workspace: ${activeName} (Folder: ${linkedFolderName})`
+              : `Workspace: ${activeName}`
+          }
         >
           <span className="flex min-w-0 items-center gap-2">
             <span className="inline-flex shrink-0">
               <FolderIcon />
             </span>
             <span className="min-w-0">
-              <span className="block text-[0.6875rem] leading-tight text-white/70">
-                Folder
+              <span className="flex items-center gap-1.5 text-[0.6875rem] leading-tight text-white/70">
+                <span>{linkedFolderName ? "Folder" : "Workspace"}</span>
+                {isDirty && (
+                  <span className="rounded bg-[var(--gold)] px-1 py-0.2 text-[0.625rem] font-bold text-zinc-900">
+                    Unsaved
+                  </span>
+                )}
               </span>
               <span className="block truncate text-[0.8125rem] font-semibold text-white">
-                {activeFolder}
+                {activeName}
               </span>
             </span>
           </span>
@@ -188,86 +307,108 @@ export function FolderSwitcher({
           </span>
         </button>
 
+        <button
+          type="button"
+          disabled={savingFolder}
+          onClick={() => void handleSaveToFolder(!linkedFolderName)}
+          className={`flex min-h-8 w-full items-center justify-center rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60 ${
+            isDirty
+              ? "bg-[var(--gold)] text-zinc-900 hover:brightness-95"
+              : "border border-white/15 bg-white/10 text-white hover:bg-white/20"
+          }`}
+        >
+          {saveButtonLabel}
+        </button>
+
         {menuOpen && (
           <div
             role="menu"
-            className="absolute inset-x-0 z-50 mt-2 flex w-full flex-col gap-0.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 text-[var(--text-primary)] shadow-lg"
+            className="absolute inset-x-0 z-50 mt-1 flex w-full flex-col gap-0.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 text-[var(--text-primary)] shadow-lg"
           >
-            <div className="max-h-56 overflow-y-auto overflow-x-hidden">
-              {folders.map((folder) => {
-                const isCurrent = folder.name === activeFolder;
-                return (
-                  <button
-                    key={folder.name}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => handleSwitchFolder(folder.name)}
-                    className={`flex w-full flex-col items-start gap-0.5 rounded-lg px-2.5 py-2 text-left text-[0.8125rem] transition-colors ${
-                      isCurrent
-                        ? "bg-[var(--brand-subtle)] text-[var(--brand-text)]"
-                        : "hover:bg-[var(--bg-subtle)]"
-                    }`}
-                  >
-                    <span
-                      className={`w-full truncate ${isCurrent ? "font-semibold" : "font-medium"}`}
-                    >
-                      {folder.name}
-                    </span>
-                    <span className="w-full truncate text-[0.6875rem] font-normal text-[var(--text-muted)] tabular-nums">
-                      {folder.quizCount}{" "}
-                      {folder.quizCount === 1 ? "quiz" : "quizzes"},{" "}
-                      {folder.paperCount}{" "}
-                      {folder.paperCount === 1 ? "paper" : "papers"}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="px-2.5 py-1.5 text-[0.6875rem] text-[var(--text-muted)] tabular-nums">
+              {summary.quizCount}{" "}
+              {summary.quizCount === 1 ? "quiz" : "quizzes"},{" "}
+              {summary.paperCount}{" "}
+              {summary.paperCount === 1 ? "paper" : "papers"},{" "}
+              {summary.studentCount}{" "}
+              {summary.studentCount === 1 ? "student" : "students"}
             </div>
-
             <div className="mx-1 my-0.5 h-px bg-[var(--border-hairline)]" />
 
             <button
               type="button"
               role="menuitem"
-              onClick={() => {
-                setMenuOpen(false);
-                runWithNavigationGuard(() => {
-                  setNewName("");
-                  setNewTouched(false);
-                  setCopyFrom(activeFolder);
-                  setNewError(null);
-                  setNewOpen(true);
-                });
-              }}
-              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--brand-text)] hover:bg-[var(--bg-subtle)]"
+              disabled={savingFolder}
+              onClick={() => void handleSaveToFolder(!linkedFolderName)}
+              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-subtle)]"
             >
-              New folder
+              {!canPickFolder
+                ? "Save workspace.json"
+                : linkedFolderName
+                  ? "Save to folder"
+                  : "Save to folder..."}
+            </button>
+            {canPickFolder && linkedFolderName && (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={savingFolder}
+                onClick={() => void handleSaveToFolder(true)}
+                className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              >
+                Save to another folder...
+              </button>
+            )}
+            <div className="mx-1 my-0.5 h-px bg-[var(--border-hairline)]" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => requestReplaceAction("open-folder")}
+              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+            >
+              Open folder
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => requestReplaceAction("new")}
+              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+            >
+              New workspace
             </button>
             <button
               type="button"
               role="menuitem"
               onClick={() => {
                 setMenuOpen(false);
-                setRenameValue(activeFolder);
+                setRenameValue(activeName);
                 setRenameTouched(false);
                 setRenameError(null);
                 setRenameOpen(true);
               }}
               className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
             >
-              Rename folder
+              Rename workspace
             </button>
-            <div className="mx-1 my-0.5 h-px bg-[var(--border-hairline)]" />
             <button
               type="button"
               role="menuitem"
               onClick={() => {
                 setMenuOpen(false);
-                runWithNavigationGuard(() => setDeleteOpen(true));
+                setGuideOpen(true);
               }}
+              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+            >
+              Folder guide
+            </button>
+            <div className="mx-1 my-0.5 h-px bg-[var(--border-hairline)]" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => requestReplaceAction("close")}
               className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--danger)] hover:bg-[var(--danger-bg)]"
             >
-              Delete folder
+              Close workspace
             </button>
           </div>
         )}
@@ -275,9 +416,12 @@ export function FolderSwitcher({
 
       <Dialog
         open={newOpen}
-        title="New folder"
-        description="Creates an isolated folder for its own classes, students, quizzes, and scan images."
-        busy={creating}
+        title="New workspace"
+        description={
+          canPickFolder
+            ? "Starts a clean in-memory workspace. Click Save to folder whenever you want to write it to disk."
+            : "Starts a clean in-memory workspace. Click Save workspace.json whenever you want to save it into your folder."
+        }
         hideFooter
         onClose={() => {
           setNewOpen(false);
@@ -286,12 +430,12 @@ export function FolderSwitcher({
       >
         <form
           noValidate
-          onSubmit={(e) => void handleCreateSubmit(e)}
+          onSubmit={(e) => handleCreateSubmit(e)}
           className="space-y-4"
         >
           <FormField
             id="switcher-new-folder-name"
-            label="Folder name"
+            label="Workspace name"
             error={visibleNewErr}
           >
             <TextInput
@@ -310,29 +454,6 @@ export function FolderSwitcher({
             />
           </FormField>
 
-          {folders.length > 0 && (
-            <FormField
-              id="switcher-copy-roster"
-              label="Copy classes and students from (optional)"
-            >
-              <SelectInput
-                id="switcher-copy-roster"
-                value={copyFrom}
-                onChange={(e) => setCopyFrom(e.target.value)}
-              >
-                <option value="">Start with an empty roster</option>
-                {folders.map((f) => (
-                  <option key={f.name} value={f.name}>
-                    {f.name} ({f.classCount}{" "}
-                    {f.classCount === 1 ? "class" : "classes"},{" "}
-                    {f.studentCount}{" "}
-                    {f.studentCount === 1 ? "student" : "students"})
-                  </option>
-                ))}
-              </SelectInput>
-            </FormField>
-          )}
-
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Button
               variant="secondary"
@@ -341,12 +462,11 @@ export function FolderSwitcher({
                 setNewOpen(false);
                 setNewTouched(false);
               }}
-              disabled={creating}
             >
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={creating}>
-              {creating ? "Creating..." : "Create folder"}
+            <Button type="submit" variant="primary">
+              Start workspace
             </Button>
           </div>
         </form>
@@ -354,8 +474,7 @@ export function FolderSwitcher({
 
       <Dialog
         open={renameOpen}
-        title={`Rename folder "${activeFolder}"`}
-        busy={renaming}
+        title={`Rename workspace "${activeName}"`}
         hideFooter
         onClose={() => {
           setRenameOpen(false);
@@ -364,12 +483,12 @@ export function FolderSwitcher({
       >
         <form
           noValidate
-          onSubmit={(e) => void handleRenameSubmit(e)}
+          onSubmit={(e) => handleRenameSubmit(e)}
           className="space-y-4"
         >
           <FormField
             id="switcher-rename-folder"
-            label="New folder name"
+            label="New workspace name"
             error={visibleRenameErr}
           >
             <TextInput
@@ -394,26 +513,33 @@ export function FolderSwitcher({
                 setRenameOpen(false);
                 setRenameTouched(false);
               }}
-              disabled={renaming}
             >
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={renaming}>
-              {renaming ? "Renaming..." : "Rename folder"}
+            <Button type="submit" variant="primary">
+              Rename
             </Button>
           </div>
         </form>
       </Dialog>
 
       <Dialog
-        open={deleteOpen}
-        title={`Delete folder "${activeFolder}"?`}
-        description={`This permanently removes "${activeFolder}" from disk (${activeSummary?.quizCount ?? 0} ${activeSummary?.quizCount === 1 ? "quiz" : "quizzes"}, ${activeSummary?.paperCount ?? 0} ${activeSummary?.paperCount === 1 ? "paper" : "papers"}, ${activeSummary?.studentCount ?? 0} ${activeSummary?.studentCount === 1 ? "student" : "students"}, and all scan images).`}
-        confirmLabel="Delete folder"
+        open={discardAction !== null}
+        title="You have unsaved changes"
+        description={`"${activeName}" has changes that have not been saved yet. Continuing will discard them from memory.`}
+        confirmLabel="Discard and continue"
         confirmVariant="danger"
-        busy={deleting}
-        onConfirm={() => void handleDeleteConfirm()}
-        onClose={() => setDeleteOpen(false)}
+        onConfirm={() => {
+          const action = discardAction;
+          setDiscardAction(null);
+          if (action) executeReplaceAction(action);
+        }}
+        onClose={() => setDiscardAction(null)}
+      />
+
+      <WorkspaceGuideDialog
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
       />
     </>
   );

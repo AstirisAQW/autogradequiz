@@ -13,17 +13,14 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { DocumentIcon, UsersIcon, WarningIcon } from "@/components/ui/Icons";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage } from "@/lib/api";
-import { formatHumanDate } from "@/lib/format";
-import { formatPointsValue } from "@/lib/scoring";
-import {
-  deleteStudent,
-  getRoster,
-  getStudentDetail,
-  type ClassWithCount,
-  type StudentDetail,
-  type StudentGradedPaperItem,
-} from "@/lib/workspace";
+import { formatHumanDate, getErrorMessage } from "@/lib/domain/format";
+import type {
+  ClassWithCount,
+  StudentDetail,
+  StudentGradedPaperItem,
+} from "@/lib/domain/schema";
+import { formatPointsValue } from "@/lib/domain/scoring";
+import { workspaceStore } from "@/lib/features/workspace";
 
 export default function StudentDetailPage() {
   const params = useParams<{ id: string }>();
@@ -40,14 +37,12 @@ export default function StudentDetailPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const loadStudentDetail = useCallback(async () => {
+  const loadStudentDetail = useCallback(() => {
     setLoading(true);
     setLoadError(null);
     try {
-      const [studentDetail, roster] = await Promise.all([
-        getStudentDetail(studentId),
-        getRoster(),
-      ]);
+      const studentDetail = workspaceStore.getStudentDetail(studentId);
+      const roster = workspaceStore.getRoster();
       if (!studentDetail) {
         setDetail(null);
         setNotFound(true);
@@ -66,19 +61,19 @@ export default function StudentDetailPage() {
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
-      if (active) void loadStudentDetail();
+      if (active) loadStudentDetail();
     });
     return () => {
       active = false;
     };
   }, [loadStudentDetail]);
 
-  async function handleConfirmDelete() {
+  function handleConfirmDelete() {
     if (!detail || deleting) return;
     setDeleting(true);
     try {
       const fullName = `${detail.student.lastName}, ${detail.student.firstName}`;
-      await deleteStudent(detail.student.id);
+      workspaceStore.deleteStudent(detail.student.id);
       setDeleteOpen(false);
       pushToast(`Deleted "${fullName}".`, "success");
       router.push("/students");
@@ -109,7 +104,7 @@ export default function StudentDetailPage() {
           icon={<WarningIcon />}
           title="Could not load student"
           description={loadError}
-          nextStep="Confirm the backend server is running and try again."
+          nextStep="Try reloading this workspace."
           action={
             <Button variant="primary" onClick={() => void loadStudentDetail()}>
               Try again

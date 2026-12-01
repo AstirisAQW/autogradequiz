@@ -15,11 +15,9 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { FormField, SelectInput, TextInput } from "@/components/ui/Field";
 import { UsersIcon, WarningIcon } from "@/components/ui/Icons";
 import { SkeletonRows } from "@/components/ui/Skeleton";
-import { getErrorMessage } from "@/lib/api";
-import {
-  listClassSummaries,
-  type ClassSummary,
-} from "@/lib/workspace";
+import { getErrorMessage } from "@/lib/domain/format";
+import type { ClassSummary } from "@/lib/domain/schema";
+import { workspaceStore } from "@/lib/features/workspace";
 
 type ClassSortBy = "name" | "students" | "quizzes";
 
@@ -36,12 +34,11 @@ export default function ClassesPage() {
   const [editingClass, setEditingClass] = useState<ClassSummary | null>(null);
   const [deletingClass, setDeletingClass] = useState<ClassSummary | null>(null);
 
-  const loadClassesPage = useCallback(async () => {
+  const loadClassesPage = useCallback(() => {
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await listClassSummaries();
-      setClasses(data);
+      setClasses(workspaceStore.listClassSummaries());
     } catch (err) {
       setLoadError(getErrorMessage(err, "Could not load classes."));
     } finally {
@@ -52,7 +49,7 @@ export default function ClassesPage() {
   useEffect(() => {
     let active = true;
     queueMicrotask(() => {
-      if (active) void loadClassesPage();
+      if (active) loadClassesPage();
     });
     return () => {
       active = false;
@@ -187,7 +184,7 @@ export default function ClassesPage() {
           icon={<WarningIcon />}
           title="Could not load classes"
           description={loadError}
-          nextStep="Check your backend connection and select Try again."
+          nextStep="Try reloading this workspace."
           action={
             <Button variant="primary" onClick={() => void loadClassesPage()}>
               Try again

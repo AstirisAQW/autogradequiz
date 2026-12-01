@@ -6,20 +6,15 @@ import { Card } from "@/components/ui/Card";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormField, TextInput } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
-import { getErrorMessage } from "@/lib/api";
-import {
-  deleteClass,
-  saveClass,
-  saveStudent,
-  type ClassWithCount,
-  type Student,
-} from "@/lib/workspace";
+import { getErrorMessage } from "@/lib/domain/format";
+import type { ClassWithCount, Student } from "@/lib/domain/schema";
+import { workspaceStore } from "@/lib/features/workspace";
 
 export function InlineNewClassCard({
   onCreated,
   onCancel,
 }: {
-  onCreated: (classId: string) => Promise<void>;
+  onCreated: (classId: string) => void | Promise<void>;
   onCancel: () => void;
 }) {
   const { push: pushToast } = useToast();
@@ -32,18 +27,18 @@ export function InlineNewClassCard({
   const clientErr = !name.trim() ? "Enter a class name" : null;
   const visibleError = error ?? (touched ? clientErr : null);
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setTouched(true);
     if (clientErr || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const created = await saveClass({
+      const created = workspaceStore.saveClass({
         name: name.trim(),
         term: term.trim(),
       });
-      await onCreated(created.id);
+      void onCreated(created.id);
       setName("");
       setTerm("");
       setTouched(false);
@@ -117,7 +112,7 @@ export function EditClassDialog({
 }: {
   open: boolean;
   classItem: ClassWithCount | null;
-  onSaved: () => Promise<void>;
+  onSaved: () => void | Promise<void>;
   onClose: () => void;
 }) {
   const { push: pushToast } = useToast();
@@ -130,19 +125,19 @@ export function EditClassDialog({
   const clientErr = !name.trim() ? "Enter a class name" : null;
   const visibleError = error ?? (touched ? clientErr : null);
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setTouched(true);
     if (!classItem || clientErr || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await saveClass({
+      workspaceStore.saveClass({
         id: classItem.id,
         name: name.trim(),
         term: term.trim(),
       });
-      await onSaved();
+      void onSaved();
       onClose();
       pushToast(`Updated class "${name.trim()}".`, "success");
     } catch (err) {
@@ -217,20 +212,20 @@ export function DeleteClassDialog({
 }: {
   open: boolean;
   classItem: ClassWithCount | null;
-  onDeleted: () => Promise<void>;
+  onDeleted: () => void | Promise<void>;
   onClose: () => void;
 }) {
   const { push: pushToast } = useToast();
   const [busy, setBusy] = useState(false);
 
-  async function handleConfirm() {
+  function handleConfirm() {
     if (!classItem || busy) return;
     setBusy(true);
     try {
       const deletedName = classItem.name;
-      await deleteClass(classItem.id);
+      workspaceStore.deleteClass(classItem.id);
       onClose();
-      await onDeleted();
+      void onDeleted();
       pushToast(`Deleted class "${deletedName}".`, "success");
     } catch (err) {
       pushToast(getErrorMessage(err, "Could not delete class."), "error");
@@ -264,7 +259,7 @@ export function AddStudentPickerDialog({
   open: boolean;
   classItem: ClassWithCount | null;
   students: Student[];
-  onUpdated: () => Promise<void>;
+  onUpdated: () => void | Promise<void>;
   onCreateNewInClass: () => void;
   onClose: () => void;
 }) {
@@ -289,12 +284,12 @@ export function AddStudentPickerDialog({
       .sort((a, b) => a.lastName.localeCompare(b.lastName));
   }, [students, classItem, query]);
 
-  async function handleAdd(student: Student) {
+  function handleAdd(student: Student) {
     if (!classItem || addingId !== null) return;
     setAddingId(student.id);
     try {
       const nextIds = Array.from(new Set([...student.classIds, classItem.id]));
-      await saveStudent({
+      workspaceStore.saveStudent({
         id: student.id,
         studentCode: student.studentCode,
         firstName: student.firstName,
@@ -302,7 +297,7 @@ export function AddStudentPickerDialog({
         externalRef: student.externalRef,
         classIds: nextIds,
       });
-      await onUpdated();
+      void onUpdated();
       pushToast(
         `Added ${student.firstName} ${student.lastName} to ${classItem.name}.`,
         "success",

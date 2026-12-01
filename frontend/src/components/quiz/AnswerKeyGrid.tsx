@@ -1,10 +1,9 @@
 "use client";
 
 import { SlidersIcon } from "@/components/ui/Icons";
-import { formatPointsValue } from "@/lib/scoring";
-import type { QuestionRule } from "@/lib/workspace";
+import { ANSWER_CHOICES, type QuestionRule } from "@/lib/domain/schema";
+import { formatPointsValue } from "@/lib/domain/scoring";
 
-const CHOICES = ["A", "B", "C", "D", "E"] as const;
 const POINT_OPTIONS = [1, 2, 0] as const;
 
 interface AnswerKeyGridProps {
@@ -48,8 +47,8 @@ export function AnswerKeyGrid({
       : [...current, choice];
     nextChoices.sort(
       (a, b) =>
-        CHOICES.indexOf(a as (typeof CHOICES)[number]) -
-        CHOICES.indexOf(b as (typeof CHOICES)[number]),
+        ANSWER_CHOICES.indexOf(a as (typeof ANSWER_CHOICES)[number]) -
+        ANSWER_CHOICES.indexOf(b as (typeof ANSWER_CHOICES)[number]),
     );
     const next = Array.from({ length: questionCount }, (_, i) =>
       i === index ? nextChoices.join("+") : (entries[i] ?? ""),
@@ -111,7 +110,7 @@ export function AnswerKeyGrid({
                       Q{qIdx + 1}
                     </span>
                     <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-                      {CHOICES.map((choice) => {
+                      {ANSWER_CHOICES.map((choice) => {
                         const active = selected.includes(choice);
                         return (
                           <button
