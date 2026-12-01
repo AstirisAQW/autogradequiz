@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ToastPushFn } from "@/components/ui/Toast";
 import { getErrorMessage } from "@/lib/domain/format";
 import type {
@@ -10,11 +10,15 @@ import type {
 } from "@/lib/domain/schema";
 import { scorePaper } from "@/lib/domain/scoring";
 import {
+  applyReviewQueueUpdate,
   getFlaggedQuestions,
   initialDraftsForPaper,
   mergeUpdatedPaperIntoQueueItem,
 } from "@/lib/features/review-queue/reviewRules";
-import { workspaceStore } from "@/lib/features/workspace";
+import {
+  workspaceStore,
+  type ReviewIdentityUpdate,
+} from "@/lib/features/workspace";
 
 export interface UseReviewQueueParams {
   pushToast: ToastPushFn;
@@ -25,6 +29,10 @@ export function useReviewQueue({ pushToast }: UseReviewQueueParams) {
   const [loading, setLoading] = useState(true);
   const [queueError, setQueueError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
   const [focusedQuestion, setFocusedQuestion] = useState<number | null>(null);
   const [slideDir, setSlideDir] = useState<"next" | "prev" | "">("");
 
@@ -184,88 +192,112 @@ export function useReviewQueue({ pushToast }: UseReviewQueueParams) {
   const allFlaggedChosen =
     hasGradedAnswers && flaggedQuestions.length > 0 && remainingCount === 0;
 
-  const handleSaveAndNext = useCallback(() => {
-    if (!selectedPaper || !allFlaggedChosen || savingCorrections) return;
+  const handleSaveAndNext = useCallback(
+    (pendingIdentity?: {
+      identity?: ReviewIdentityUpdate;
+      keyVersion?: KeyVersionId;
+    }): boolean => {
+      if (!selectedPaper || !allFlaggedChosen || savingCorrections) return false;
 
-    const corrections: Record<number, string> = {};
-    for (const q of flaggedQuestions) {
-      corrections[q.number] = draftCorrections[q.number];
-    }
-
-    setSavingCorrections(true);
-    try {
-      const updated = workspaceStore.submitReview(
-        selectedPaper.quizId,
-        selectedPaper.id,
-        { corrections },
-      );
-      const remainingQueue = updated.needsReview
-        ? queue.map((item) =>
-            item.id === updated.id
-              ? mergeUpdatedPaperIntoQueueItem(item, updated)
-              : item,
-          )
-        : queue.filter((item) => item.id !== selectedPaper.id);
-
-      clearPaperDraft(selectedPaper.id);
-      setQueue(remainingQueue);
-      const nextTarget =
-        remainingQueue[
-          Math.min(selectedIndex, Math.max(0, remainingQueue.length - 1))
-        ] ?? null;
-      selectPaper(nextTarget, updated.needsReview ? "" : "next");
-      const paperLabel =
-        updated.nameText || selectedPaper.nameText || "Unnamed paper";
-      if (updated.needsReview) {
-        pushToast(
-          `Saved answers for ${paperLabel}. Confirm Key version above to finish review.`,
-          "info",
-        );
-      } else {
-        pushToast(
-          `Saved review for ${paperLabel} (${updated.score.toFixed(1)}%).`,
-          "success",
-        );
+      const corrections: Record<number, string> = {};
+      for (const q of flaggedQuestions) {
+        corrections[q.number] = draftCorrections[q.number];
       }
-    } catch (err) {
-      pushToast(getErrorMessage(err, "Could not save corrections."), "error");
-    } finally {
-      setSavingCorrections(false);
-    }
-  }, [
-    selectedPaper,
-    allFlaggedChosen,
-    savingCorrections,
-    flaggedQuestions,
-    draftCorrections,
-    queue,
-    selectedIndex,
-    clearPaperDraft,
-    selectPaper,
-    pushToast,
-  ]);
+
+      setSavingCorrections(true);
+      try {
+        const updated = workspaceStore.submitReview(
+          selectedPaper.quizId,
+          selectedPaper.id,
+          {
+            corrections,
+            ...(pendingIdentity?.keyVersion
+              ? { keyVersion: pendingIdentity.keyVersion }
+              : {}),
+            ...(pendingIdentity?.identity
+              ? { identity: pendingIdentity.identity }
+              : {}),
+          },
+        );
+        const { remainingQueue, nextTarget, slideDir: nextDir } =
+          applyReviewQueueUpdate(queue, selectedIndex, updated);
+
+        clearPaperDraft(selectedPaper.id);
+        setQueue(remainingQueue);
+        if (pendingIdentity?.identity) {
+          try {
+            setStudents(workspaceStore.getRoster().students);
+          } catch {
+          }
+        }
+        selectPaper(nextTarget, nextDir);
+        const paperLabel =
+          updated.nameText || selectedPaper.nameText || "Unnamed paper";
+        if (updated.needsReview) {
+          pushToast(
+            `Saved answers for ${paperLabel}. Confirm Key version above to finish review.`,
+            "info",
+          );
+        } else {
+          pushToast(
+            `Saved review for ${paperLabel} (${updated.score.toFixed(1)}%).`,
+            "success",
+          );
+        }
+        return true;
+      } catch (err) {
+        pushToast(getErrorMessage(err, "Could not save corrections."), "error");
+        return false;
+      } finally {
+        setSavingCorrections(false);
+      }
+    },
+    [
+      selectedPaper,
+      allFlaggedChosen,
+      savingCorrections,
+      flaggedQuestions,
+      draftCorrections,
+      queue,
+      selectedIndex,
+      clearPaperDraft,
+      selectPaper,
+      pushToast,
+    ],
+  );
 
   const handleConfirmKeyVersion = useCallback(
-    (version: KeyVersionId) => {
+    (
+      version: KeyVersionId,
+      pendingIdentity?: {
+        identity?: ReviewIdentityUpdate;
+      },
+    ) => {
       if (!selectedPaper || savingCorrections) return;
       setSavingCorrections(true);
       try {
         const updated = workspaceStore.submitReview(
           selectedPaper.quizId,
           selectedPaper.id,
-          { keyVersion: version },
+          {
+            keyVersion: version,
+            ...(pendingIdentity?.identity
+              ? { identity: pendingIdentity.identity }
+              : {}),
+          },
         );
+        if (pendingIdentity?.identity) {
+          try {
+            setStudents(workspaceStore.getRoster().students);
+          } catch {
+          }
+        }
         if (!updated.needsReview) {
           clearPaperDraft(selectedPaper.id);
-          const remainingQueue = queue.filter(
-            (item) => item.id !== selectedPaper.id,
-          );
+          const { remainingQueue, nextTarget, slideDir: nextDir } =
+            applyReviewQueueUpdate(queue, selectedIndex, updated);
           setQueue(remainingQueue);
-          const nextTarget =
-            remainingQueue[
-              Math.min(selectedIndex, Math.max(0, remainingQueue.length - 1))
-            ] ?? null;
-          selectPaper(nextTarget, "next");
+          selectPaper(nextTarget, nextDir);
           const paperLabel =
             updated.nameText || selectedPaper.nameText || "Unnamed paper";
           pushToast(
@@ -301,40 +333,92 @@ export function useReviewQueue({ pushToast }: UseReviewQueueParams) {
     ],
   );
 
-  const handleConfirmBlankSheet = useCallback(() => {
+  const handleConfirmBlankSheet = useCallback(
+    (pendingIdentity?: {
+      identity?: ReviewIdentityUpdate;
+      keyVersion?: KeyVersionId;
+    }): boolean => {
+      if (!selectedPaper || savingCorrections) return false;
+      setSavingCorrections(true);
+      try {
+        const updated = workspaceStore.submitReview(
+          selectedPaper.quizId,
+          selectedPaper.id,
+          {
+            corrections: { 1: "" },
+            ...(pendingIdentity?.keyVersion
+              ? { keyVersion: pendingIdentity.keyVersion }
+              : {}),
+            ...(pendingIdentity?.identity
+              ? { identity: pendingIdentity.identity }
+              : {}),
+          },
+        );
+        if (pendingIdentity?.identity) {
+          try {
+            setStudents(workspaceStore.getRoster().students);
+          } catch {
+          }
+        }
+        clearPaperDraft(selectedPaper.id);
+        const { remainingQueue, nextTarget, slideDir: nextDir } =
+          applyReviewQueueUpdate(queue, selectedIndex, updated);
+        setQueue(remainingQueue);
+        selectPaper(nextTarget, nextDir);
+        const paperLabel =
+          updated.nameText || selectedPaper.nameText || "Unnamed paper";
+        if (updated.needsReview) {
+          pushToast(
+            `Saved blank sheet for ${paperLabel}. Confirm Key version above to finish review.`,
+            "info",
+          );
+        } else {
+          pushToast(
+            `Confirmed blank sheet for ${paperLabel} (${updated.score.toFixed(1)}%).`,
+            "success",
+          );
+        }
+        return true;
+      } catch (err) {
+        pushToast(
+          getErrorMessage(err, "Could not confirm blank sheet."),
+          "error",
+        );
+        return false;
+      } finally {
+        setSavingCorrections(false);
+      }
+    },
+    [
+      selectedPaper,
+      savingCorrections,
+      queue,
+      selectedIndex,
+      clearPaperDraft,
+      selectPaper,
+      pushToast,
+    ],
+  );
+
+  const handleDeletePaper = useCallback(() => {
     if (!selectedPaper || savingCorrections) return;
     setSavingCorrections(true);
     try {
-      const updated = workspaceStore.submitReview(
-        selectedPaper.quizId,
-        selectedPaper.id,
-        { corrections: { 1: "" } },
-      );
+      const paperLabel = selectedPaper.nameText || "Unnamed paper";
+      workspaceStore.deletePaper(selectedPaper.quizId, selectedPaper.id);
       clearPaperDraft(selectedPaper.id);
-      const remainingQueue = updated.needsReview
-        ? queue.map((item) =>
-            item.id === updated.id
-              ? mergeUpdatedPaperIntoQueueItem(item, updated)
-              : item,
-          )
-        : queue.filter((item) => item.id !== selectedPaper.id);
+      const remainingQueue = queue.filter(
+        (item) => item.id !== selectedPaper.id,
+      );
       setQueue(remainingQueue);
       const nextTarget =
         remainingQueue[
           Math.min(selectedIndex, Math.max(0, remainingQueue.length - 1))
         ] ?? null;
       selectPaper(nextTarget, "next");
-      const paperLabel =
-        updated.nameText || selectedPaper.nameText || "Unnamed paper";
-      pushToast(
-        `Confirmed blank sheet for ${paperLabel} (${updated.score.toFixed(1)}%).`,
-        "success",
-      );
+      pushToast(`Deleted paper for ${paperLabel}.`, "success");
     } catch (err) {
-      pushToast(
-        getErrorMessage(err, "Could not confirm blank sheet."),
-        "error",
-      );
+      pushToast(getErrorMessage(err, "Could not delete paper."), "error");
     } finally {
       setSavingCorrections(false);
     }
@@ -350,6 +434,20 @@ export function useReviewQueue({ pushToast }: UseReviewQueueParams) {
 
   const handleIdentityUpdated = useCallback(
     (updated: Paper) => {
+      if (updated.id !== selectedIdRef.current) {
+        setQueue((prev) =>
+          prev.map((item) =>
+            item.id === updated.id
+              ? mergeUpdatedPaperIntoQueueItem(item, updated)
+              : item,
+          ),
+        );
+        try {
+          setStudents(workspaceStore.getRoster().students);
+        } catch {
+        }
+        return;
+      }
       if (!selectedPaper) return;
       if (
         !updated.needsReview ||
@@ -363,7 +461,7 @@ export function useReviewQueue({ pushToast }: UseReviewQueueParams) {
         loadReviewQueue(
           updated.needsReview ? updated.id : null,
           scopeQuizId,
-          updated.needsReview,
+          true,
         );
         return;
       }
@@ -441,6 +539,7 @@ export function useReviewQueue({ pushToast }: UseReviewQueueParams) {
     handleSaveAndNext,
     handleConfirmKeyVersion,
     handleConfirmBlankSheet,
+    handleDeletePaper,
     handleIdentityUpdated,
   };
 }

@@ -61,6 +61,7 @@ export function ScanPreviewPane({
         key={imageUrl}
         src={imageUrl ?? undefined}
         alt={`Scan ${shortId(scanId)}`}
+        decoding="async"
         className="block h-auto w-full max-w-none"
       />
       {showOverlay && answerKey && answers && (
@@ -78,7 +79,7 @@ export function ScanPreviewPane({
       {highlightBox && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute rounded-[4px] border-2 border-amber-500 bg-amber-400/15 transition-all duration-150"
+          className="pointer-events-none absolute rounded-[4px] border-2 border-[var(--warning-text)] bg-[var(--gold)]/20 transition-opacity duration-150 motion-reduce:transition-none"
           style={{
             left: `${highlightBox.left}%`,
             top: `${highlightBox.top}%`,
@@ -107,7 +108,7 @@ export function ScanPreviewPane({
                 type="button"
                 aria-pressed={overlayMode === "graded"}
                 onClick={() => setOverlayMode("graded")}
-                className={`rounded-md px-2 py-1 transition-colors ${
+                className={`rounded-md px-2 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
                   overlayMode === "graded"
                     ? "bg-[var(--brand)] text-white"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -119,7 +120,7 @@ export function ScanPreviewPane({
                 type="button"
                 aria-pressed={overlayMode === "clean"}
                 onClick={() => setOverlayMode("clean")}
-                className={`rounded-md px-2 py-1 transition-colors ${
+                className={`rounded-md px-2 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
                   overlayMode === "clean"
                     ? "bg-[var(--brand)] text-white"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

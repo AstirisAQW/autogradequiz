@@ -90,3 +90,32 @@ export function mergeUpdatedPaperIntoQueueItem(
     earnedPoints,
   };
 }
+
+export function applyReviewQueueUpdate(
+  queue: ReviewQueueItem[],
+  selectedIndex: number,
+  updated: Paper,
+): {
+  remainingQueue: ReviewQueueItem[];
+  nextTarget: ReviewQueueItem | null;
+  slideDir: "next" | "";
+} {
+  const remainingQueue = updated.needsReview
+    ? queue.map((item) =>
+        item.id === updated.id
+          ? mergeUpdatedPaperIntoQueueItem(item, updated)
+          : item,
+      )
+    : queue.filter((item) => item.id !== updated.id);
+
+  const safeIndex = Math.max(0, selectedIndex);
+  const nextTarget =
+    remainingQueue[Math.min(safeIndex, Math.max(0, remainingQueue.length - 1))] ??
+    null;
+
+  return {
+    remainingQueue,
+    nextTarget,
+    slideDir: updated.needsReview ? "" : "next",
+  };
+}

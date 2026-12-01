@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -19,16 +19,34 @@ import {
   type ReviewIdentityUpdate,
 } from "@/lib/features/workspace";
 
+export interface PendingIdentityPatch {
+  identity?: ReviewIdentityUpdate;
+  keyVersion?: KeyVersionId;
+}
+
+export interface ReviewIdentityBarHandle {
+  isDirty: () => boolean;
+  /** Returns pending patch, null if clean, or "invalid" if validation fails. */
+  getPendingPatch: () => PendingIdentityPatch | null | "invalid";
+  /** Saves pending edits immediately; returns false if validation/save fails. */
+  commitPending: () => boolean;
+  resetEdits: () => void;
+}
+
 interface ReviewIdentityBarProps {
+  ref?: Ref<ReviewIdentityBarHandle>;
   paper: ReviewQueueItem;
   students: Student[];
   onUpdated: (updated: Paper) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function ReviewIdentityBar({
+  ref,
   paper,
   students,
   onUpdated,
+  onDirtyChange,
 }: ReviewIdentityBarProps) {
   const { push: pushToast } = useToast();
   const [editing, setEditing] = useState(false);
@@ -45,6 +63,14 @@ export function ReviewIdentityBar({
   );
   const [savingIdentity, setSavingIdentity] = useState(false);
   const [unlinkConfirmOpen, setUnlinkConfirmOpen] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const availableKeyVersions = paper.availableKeyVersions ?? ["A"];
   const hasMultipleKeys = availableKeyVersions.length > 1;
@@ -74,57 +100,95 @@ export function ReviewIdentityBar({
     studentIdTextEdited ||
     selectedStudentId !== currentStudentIdStr;
   const keyVersionChanged =
-    hasMultipleKeys &&
-    (keyVersion !== currentKeyVersion || Boolean(paper.keyVersionFlagged));
+    hasMultipleKeys && keyVersion !== currentKeyVersion;
   const identityChanged = anyIdentityTextChanged || keyVersionChanged;
 
   const nameError = !nameText.trim() ? "Student name cannot be empty" : null;
+  const isDirty = editing && identityChanged;
 
-  function syncFormFromPaper() {
-    setSelectedStudentId(paper.studentId ?? "");
-    setStudentIdText(paper.studentIdText ?? "");
-    setNameText(paper.nameText ?? "");
-    setDateText(paper.dateText ?? "");
-    setClassText(paper.classText ?? "");
-    setKeyVersion(paper.keyVersion ?? "A");
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => onDirtyChange?.(false);
+  }, [isDirty, onDirtyChange]);
+
+  function syncFormFromPaper(source: Pick<
+    Paper,
+    "studentId" | "studentIdText" | "nameText" | "dateText" | "classText" | "keyVersion"
+  > = paper) {
+    setSelectedStudentId(source.studentId ?? "");
+    setStudentIdText(source.studentIdText ?? "");
+    setNameText(source.nameText ?? "");
+    setDateText(source.dateText ?? "");
+    setClassText(source.classText ?? "");
+    setKeyVersion(source.keyVersion ?? "A");
     setNameTouched(false);
   }
 
-  function handleSaveIdentity(event: React.FormEvent) {
-    event.preventDefault();
+  function buildPendingPatch(): PendingIdentityPatch | null | "invalid" {
+    if (!editing || !identityChanged) return null;
+    if (nameEdited && nameError) {
+      setNameTouched(true);
+      return "invalid";
+    }
+    const identityPatch: ReviewIdentityUpdate = {};
+    if (nameEdited) identityPatch.nameText = nameText.trim();
+    if (dateText !== paper.dateText) identityPatch.dateText = dateText;
+    if (classText !== paper.classText) identityPatch.classText = classText;
+    if (studentIdTextEdited) identityPatch.studentIdText = studentIdText;
+    if (selectedStudentId !== currentStudentIdStr) {
+      identityPatch.studentId = selectedStudentId || null;
+    }
+    return {
+      ...(keyVersionChanged ? { keyVersion } : {}),
+      ...(anyIdentityTextChanged ? { identity: identityPatch } : {}),
+    };
+  }
+
+  function commitIdentity(): boolean {
     setNameTouched(true);
-    if (!identityChanged || savingIdentity) return;
-    if (nameEdited && nameError) return;
+    if (!identityChanged || savingIdentity) return true;
+    const patch = buildPendingPatch();
+    if (patch === "invalid") return false;
+    if (!patch) return true;
 
     setSavingIdentity(true);
     try {
-      const identityPatch: ReviewIdentityUpdate = {};
-      if (nameEdited) identityPatch.nameText = nameText.trim();
-      if (dateText !== paper.dateText) identityPatch.dateText = dateText;
-      if (classText !== paper.classText) identityPatch.classText = classText;
-      if (studentIdTextEdited) identityPatch.studentIdText = studentIdText;
-      if (selectedStudentId !== currentStudentIdStr) {
-        identityPatch.studentId = selectedStudentId || null;
-      }
-
-      const updated = workspaceStore.submitReview(paper.quizId, paper.id, {
-        ...(keyVersionChanged ? { keyVersion } : {}),
-        ...(anyIdentityTextChanged ? { identity: identityPatch } : {}),
-      });
+      const updated = workspaceStore.submitReview(
+        paper.quizId,
+        paper.id,
+        patch,
+      );
       onUpdated(updated);
       setEditing(false);
       setNameTouched(false);
       pushToast(
-        keyVersionChanged
+        patch.keyVersion
           ? "Identity and key version saved."
           : "Identity saved.",
         "success",
       );
+      return true;
     } catch (err) {
       pushToast(getErrorMessage(err, "Could not save identity."), "error");
+      return false;
     } finally {
       setSavingIdentity(false);
     }
+  }
+
+  useImperativeHandle(ref, () => ({
+    isDirty: () => isDirty,
+    getPendingPatch: () => buildPendingPatch(),
+    commitPending: () => commitIdentity(),
+    resetEdits: () => {
+      setEditing(false);
+      syncFormFromPaper();
+    },
+  }));
+
+  function handleSaveIdentity(event: React.FormEvent) {
+    event.preventDefault();
+    commitIdentity();
   }
 
   function handleUnlinkStudent() {
@@ -159,6 +223,10 @@ export function ReviewIdentityBar({
                 identity: { studentId: previousStudentId },
               },
             );
+            if (mountedRef.current) {
+              syncFormFromPaper(relinked);
+              setEditing(false);
+            }
             onUpdated(relinked);
             pushToast("Restored student link.", "success");
           } catch (err) {
@@ -250,10 +318,10 @@ export function ReviewIdentityBar({
           className="space-y-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-6 py-3"
         >
           <div
-            className={`grid items-start gap-3 sm:grid-cols-2 ${
+            className={`grid items-start gap-3 sm:grid-cols-2 md:grid-cols-3 ${
               hasMultipleKeys
-                ? "lg:grid-cols-[1.2fr_0.85fr_1.1fr_0.8fr_0.85fr_0.55fr]"
-                : "lg:grid-cols-[1.25fr_0.9fr_1.1fr_0.8fr_0.85fr]"
+                ? "xl:grid-cols-[1.2fr_0.85fr_1.1fr_0.8fr_0.85fr_0.55fr]"
+                : "xl:grid-cols-[1.25fr_0.9fr_1.1fr_0.8fr_0.85fr]"
             }`}
           >
             <FormField

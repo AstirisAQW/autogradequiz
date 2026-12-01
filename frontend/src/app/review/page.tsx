@@ -1,14 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { ReviewIdentityBar } from "@/components/review/ReviewIdentityBar";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ReviewIdentityBar,
+  type ReviewIdentityBarHandle,
+} from "@/components/review/ReviewIdentityBar";
 import { ScanPreviewPane } from "@/components/review/ScanPreviewPane";
 import { ShortcutsDialog } from "@/components/review/ShortcutsDialog";
 import { Badge } from "@/components/ui/Badge";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { SelectInput } from "@/components/ui/Field";
 import {
@@ -19,8 +24,14 @@ import {
 } from "@/components/ui/Icons";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/Toast";
+import { useDirtyKeyNavigationGuard } from "@/hooks/useDirtyKeyNavigationGuard";
 import { useReviewQueue } from "@/hooks/useReviewQueue";
-import { ANSWER_CHOICES, type CorrectionValue } from "@/lib/domain/schema";
+import {
+  ANSWER_CHOICES,
+  type CorrectionValue,
+  type KeyVersionId,
+  type ReviewQueueItem,
+} from "@/lib/domain/schema";
 import { formatPointsValue } from "@/lib/domain/scoring";
 import {
   questionRegionPercent,
@@ -29,8 +40,16 @@ import {
 import { getFlaggedQuestions } from "@/lib/features/review-queue/reviewRules";
 
 export default function ReviewPage() {
+  const router = useRouter();
   const { push: pushToast } = useToast();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [identityDirty, setIdentityDirty] = useState(false);
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    paper: ReviewQueueItem | null;
+    dir: "next" | "prev" | "";
+  } | null>(null);
+  const identityBarRef = useRef<ReviewIdentityBarHandle | null>(null);
 
   const {
     queue,
@@ -62,11 +81,94 @@ export default function ReviewPage() {
     handleSaveAndNext,
     handleConfirmKeyVersion,
     handleConfirmBlankSheet,
+    handleDeletePaper,
     handleIdentityUpdated,
   } = useReviewQueue({ pushToast });
 
+  const requestSelectPaper = useCallback(
+    (paper: ReviewQueueItem | null, dir: "next" | "prev" | "" = "") => {
+      if (identityBarRef.current?.isDirty()) {
+        setPendingSwitch({ paper, dir });
+        return;
+      }
+      selectPaper(paper, dir);
+    },
+    [selectPaper],
+  );
+
+  const submitCurrentReview = useCallback(() => {
+    const patch = identityBarRef.current?.getPendingPatch() ?? null;
+    if (patch === "invalid") {
+      pushToast("Fix the student name before saving.", "error");
+      return;
+    }
+    if (handleSaveAndNext(patch ?? undefined)) {
+      identityBarRef.current?.resetEdits();
+    }
+  }, [handleSaveAndNext, pushToast]);
+
+  const submitKeyVersion = useCallback(
+    (version: KeyVersionId) => {
+      const patch = identityBarRef.current?.getPendingPatch() ?? null;
+      if (patch === "invalid") {
+        pushToast("Fix the student name before saving.", "error");
+        return;
+      }
+      handleConfirmKeyVersion(version, patch ?? undefined);
+    },
+    [handleConfirmKeyVersion, pushToast],
+  );
+
+  const submitBlankSheet = useCallback(() => {
+    const patch = identityBarRef.current?.getPendingPatch() ?? null;
+    if (patch === "invalid") {
+      pushToast("Fix the student name before saving.", "error");
+      return;
+    }
+    if (handleConfirmBlankSheet(patch ?? undefined)) {
+      identityBarRef.current?.resetEdits();
+    }
+  }, [handleConfirmBlankSheet, pushToast]);
+
+  const hasUnsavedDraft =
+    identityDirty ||
+    flaggedQuestions.some((q) => {
+      const chosen = draftCorrections[q.number];
+      return (
+        chosen !== undefined &&
+        chosen !== selectedPaper?.corrections?.[q.number]
+      );
+    });
+
+  const navGuard = useDirtyKeyNavigationGuard<string>({
+    isBlocked: hasUnsavedDraft,
+    onDiscardCleared: () => {
+      identityBarRef.current?.resetEdits();
+      setIdentityDirty(false);
+    },
+    onNavigateHref: (href) => router.push(href),
+    onSwitchTab: () => {},
+    onTriggerUpload: () => {},
+  });
+
   useEffect(() => {
     if (!selectedPaper) return;
+
+    function advanceAfterChoice(activeQ: number) {
+      if (flaggedQuestions.length <= 1) return;
+      const idx = flaggedQuestions.findIndex((q) => q.number === activeQ);
+      for (let offset = 1; offset < flaggedQuestions.length; offset++) {
+        const candidate =
+          flaggedQuestions[(idx + offset) % flaggedQuestions.length];
+        if (draftCorrections[candidate.number] === undefined) {
+          setFocusedQuestion(candidate.number);
+          return;
+        }
+      }
+      if (idx >= 0 && idx < flaggedQuestions.length - 1) {
+        setFocusedQuestion(flaggedQuestions[idx + 1].number);
+      }
+    }
 
     function onKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -85,12 +187,12 @@ export default function ReviewPage() {
       }
       if (e.key === "ArrowLeft" && prevPaper) {
         e.preventDefault();
-        selectPaper(prevPaper, "prev");
+        requestSelectPaper(prevPaper, "prev");
         return;
       }
       if (e.key === "ArrowRight" && nextPaper) {
         e.preventDefault();
-        selectPaper(nextPaper, "next");
+        requestSelectPaper(nextPaper, "next");
         return;
       }
       if (e.key === "ArrowUp" && flaggedQuestions.length > 0) {
@@ -113,11 +215,19 @@ export default function ReviewPage() {
         return;
       }
       if (e.key === "Enter" && allFlaggedChosen) {
-        if (target?.closest('button, a, [role="menuitem"]')) {
+        const isSelectedChoice = Boolean(
+          target?.closest('button[data-review-choice="true"][aria-pressed="true"]'),
+        );
+        if (
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !isSelectedChoice &&
+          target?.closest('button, a, [role="menuitem"]')
+        ) {
           return;
         }
         e.preventDefault();
-        void handleSaveAndNext();
+        submitCurrentReview();
         return;
       }
 
@@ -136,9 +246,11 @@ export default function ReviewPage() {
           ...prev,
           [activeQ]: upper as CorrectionValue,
         }));
+        advanceAfterChoice(activeQ);
       } else if (e.key === "Backspace") {
         e.preventDefault();
         updateSelectedDrafts((prev) => ({ ...prev, [activeQ]: "" }));
+        advanceAfterChoice(activeQ);
       }
     }
 
@@ -148,12 +260,13 @@ export default function ReviewPage() {
     selectedPaper,
     prevPaper,
     nextPaper,
-    selectPaper,
+    requestSelectPaper,
     flaggedQuestions,
+    draftCorrections,
     focusedQuestion,
     setFocusedQuestion,
     allFlaggedChosen,
-    handleSaveAndNext,
+    submitCurrentReview,
     updateSelectedDrafts,
   ]);
 
@@ -196,23 +309,16 @@ export default function ReviewPage() {
             ]}
           />
         )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <h1>Review papers</h1>
-          <div className="flex flex-wrap items-center gap-3">
-            {!loading && queue.length > 1 && (
-              <span className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
-                Paper {selectedIndex + 1} of {queue.length}
-              </span>
-            )}
-            <Button
-              variant="secondary"
-              size="sm"
-              aria-label="Keyboard shortcuts reference"
-              onClick={() => setShortcutsOpen(true)}
-            >
-              Keyboard shortcuts
-            </Button>
-          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            aria-label="Keyboard shortcuts reference"
+            onClick={() => setShortcutsOpen(true)}
+          >
+            Keyboard shortcuts
+          </Button>
         </div>
       </div>
 
@@ -249,19 +355,33 @@ export default function ReviewPage() {
               : "Return to Quizzes to view confirmed scores or upload new papers."
           }
           action={
-            <Link href={scopeQuizId ? `/quizzes/${scopeQuizId}` : "/"}>
-              <Button variant="primary">
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button
+                variant="primary"
+                onClick={() =>
+                  window.dispatchEvent(new CustomEvent("agq:save-workspace"))
+                }
+              >
+                Save workspace
+              </Button>
+              <Link
+                href={scopeQuizId ? `/quizzes/${scopeQuizId}` : "/"}
+                className={buttonClasses({ variant: "secondary" })}
+              >
                 {scopeQuizId
                   ? `Back to ${scopeQuizName || "quiz"}`
                   : "Open quizzes"}
-              </Button>
-            </Link>
+              </Link>
+            </div>
           }
         />
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {queue.length > 1 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2">
+              <span className="px-1 text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+                {selectedIndex + 1} / {queue.length}
+              </span>
               <Button
                 variant="secondary"
                 size="sm"
@@ -269,7 +389,7 @@ export default function ReviewPage() {
                 disabled={selectedIndex <= 0}
                 onClick={() => {
                   if (selectedIndex > 0) {
-                    selectPaper(queue[selectedIndex - 1], "prev");
+                    requestSelectPaper(queue[selectedIndex - 1], "prev");
                   }
                 }}
                 aria-label="Previous paper"
@@ -293,7 +413,7 @@ export default function ReviewPage() {
                       : targetIdx < selectedIndex
                         ? "prev"
                         : "";
-                  selectPaper(target, dir);
+                  requestSelectPaper(target, dir);
                 }}
                 className="min-w-[200px] flex-1"
               >
@@ -301,9 +421,12 @@ export default function ReviewPage() {
                   const count = getFlaggedQuestions(item).length;
                   const labelName =
                     item.nameText || item.quizName || "Unnamed paper";
+                  const quizSuffix =
+                    !scopeQuizId && item.quizName ? ` · ${item.quizName}` : "";
                   return (
                     <option key={item.id} value={item.id}>
-                      {labelName} ({count} flagged,{" "}
+                      {labelName}
+                      {quizSuffix} ({count} flagged,{" "}
                       {formatPointsValue(item.earnedPoints)} /{" "}
                       {formatPointsValue(item.totalPoints)} pts)
                     </option>
@@ -319,7 +442,7 @@ export default function ReviewPage() {
                 }
                 onClick={() => {
                   if (selectedIndex >= 0 && selectedIndex < queue.length - 1) {
-                    selectPaper(queue[selectedIndex + 1], "next");
+                    requestSelectPaper(queue[selectedIndex + 1], "next");
                   }
                 }}
                 aria-label="Next paper"
@@ -334,7 +457,7 @@ export default function ReviewPage() {
             <Card
               key={selectedPaper.id}
               padded={false}
-              className={`flex flex-col overflow-hidden ${
+              className={`flex flex-col ${
                 slideDir === "next"
                   ? "slide-next"
                   : slideDir === "prev"
@@ -342,8 +465,26 @@ export default function ReviewPage() {
                     : ""
               }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-6 py-4">
-                <h2>{selectedPaper.nameText || "Unnamed paper"}</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-[var(--border-hairline)] px-5 py-3">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2>{selectedPaper.nameText || "Unnamed paper"}</h2>
+                    {hasUnsavedDraft && (
+                      <Badge variant="warning">Unsaved draft</Badge>
+                    )}
+                  </div>
+                  {selectedPaper.quizName && (
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Quiz:{" "}
+                      <Link
+                        href={`/quizzes/${selectedPaper.quizId}`}
+                        className="font-medium text-[var(--brand-text)] underline-offset-2 hover:underline focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)]"
+                      >
+                        {selectedPaper.quizName}
+                      </Link>
+                    </p>
+                  )}
+                </div>
                 <span className="text-sm tabular-nums">
                   <span className="font-bold text-[var(--text-primary)]">
                     {formatPointsValue(displayedEarnedPoints)} /{" "}
@@ -356,37 +497,41 @@ export default function ReviewPage() {
               </div>
 
               <ReviewIdentityBar
-                key={selectedPaper.id}
+                key={`${selectedPaper.id}-${selectedPaper.keyVersion ?? "A"}-${Boolean(selectedPaper.keyVersionFlagged)}`}
+                ref={identityBarRef}
                 paper={selectedPaper}
                 students={students}
                 onUpdated={handleIdentityUpdated}
+                onDirtyChange={setIdentityDirty}
               />
 
-              <div className="grid gap-6 p-6 md:grid-cols-2">
-                <ScanPreviewPane
-                  scanId={selectedPaper.id}
-                  imageUrl={imageUrl}
-                  highlightBox={highlightBox}
-                  onRetryImage={retryImage}
-                  answerKey={selectedPaper.answerKey}
-                  points={selectedPaper.points}
-                  questionRules={selectedPaper.questionRules}
-                  keyVersion={selectedPaper.keyVersion}
-                  showKeyVersion={
-                    (selectedPaper.availableKeyVersions?.length ?? 1) > 1 ||
-                    Boolean(selectedPaper.keyVersionFlagged)
-                  }
-                  answers={selectedPaper.answers}
-                  flags={selectedPaper.flags}
-                  corrections={{
-                    ...selectedPaper.corrections,
-                    ...draftCorrections,
-                  }}
-                />
+              <div className="grid items-start gap-5 p-4 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:p-5">
+                <div className="md:sticky md:top-4">
+                  <ScanPreviewPane
+                    scanId={selectedPaper.id}
+                    imageUrl={imageUrl}
+                    highlightBox={highlightBox}
+                    onRetryImage={retryImage}
+                    answerKey={selectedPaper.answerKey}
+                    points={selectedPaper.points}
+                    questionRules={selectedPaper.questionRules}
+                    keyVersion={selectedPaper.keyVersion}
+                    showKeyVersion={
+                      (selectedPaper.availableKeyVersions?.length ?? 1) > 1 ||
+                      Boolean(selectedPaper.keyVersionFlagged)
+                    }
+                    answers={selectedPaper.answers}
+                    flags={selectedPaper.flags}
+                    corrections={{
+                      ...selectedPaper.corrections,
+                      ...draftCorrections,
+                    }}
+                  />
+                </div>
 
                 <div className="space-y-3">
                   {selectedPaper.keyVersionFlagged && (
-                    <div className="space-y-2 rounded-lg border border-amber-300 bg-[var(--warning-bg)] p-3.5">
+                    <div className="space-y-2 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[0.8125rem] font-semibold text-[var(--warning-text)]">
                           Confirm Key version
@@ -410,7 +555,7 @@ export default function ReviewPage() {
                               }
                               size="sm"
                               disabled={savingCorrections}
-                              onClick={() => void handleConfirmKeyVersion(ver)}
+                              onClick={() => submitKeyVersion(ver)}
                             >
                               Use Key {ver}
                             </Button>
@@ -435,27 +580,37 @@ export default function ReviewPage() {
                         above to finish review.
                       </p>
                     ) : (
-                      <div className="space-y-3 rounded-lg border border-amber-300 bg-[var(--warning-bg)] p-4">
+                      <div className="space-y-3 rounded-lg border border-[var(--warning-border)] bg-[var(--warning-bg)] p-4">
                         <div>
                           <p className="text-sm font-semibold text-[var(--warning-text)]">
                             Blank answer sheet
                           </p>
                           <p className="mt-1 text-[0.8125rem] text-[var(--warning-text)]">
                             Every bubble on this scan appears unmarked. Confirm
-                            to score it as 0 points, or delete the paper from
-                            the quiz Papers tab.
+                            to score it as 0 points, or delete this scan from
+                            the quiz.
                           </p>
                         </div>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          disabled={savingCorrections}
-                          onClick={() => void handleConfirmBlankSheet()}
-                        >
-                          {savingCorrections
-                            ? "Saving..."
-                            : "Confirm blank sheet (0 pts)"}
-                        </Button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={savingCorrections}
+                            onClick={() => submitBlankSheet()}
+                          >
+                            {savingCorrections
+                              ? "Saving..."
+                              : "Confirm blank sheet (0 pts)"}
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={savingCorrections}
+                            onClick={() => setDeleteConfirmOpen(true)}
+                          >
+                            Delete paper
+                          </Button>
+                        </div>
                       </div>
                     )
                   ) : (
@@ -475,6 +630,7 @@ export default function ReviewPage() {
                           <li
                             key={q.number}
                             onClick={() => setFocusedQuestion(q.number)}
+                            onFocus={() => setFocusedQuestion(q.number)}
                             className={`cursor-pointer rounded-xl border p-3.5 transition-colors ${
                               isFocused
                                 ? "border-[var(--brand)] bg-[var(--brand)]/[0.025] ring-1 ring-[var(--brand)]"
@@ -504,13 +660,15 @@ export default function ReviewPage() {
                             {imageUrl && (
                               <div
                                 aria-hidden="true"
-                                className="mt-2 w-full max-w-[260px] overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-white p-1"
+                                className="mt-2 w-full max-w-[260px] overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1"
                                 style={{ aspectRatio: `${cropAspect}` }}
                               >
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img
                                   src={imageUrl}
                                   alt=""
+                                  decoding="async"
+                                  loading="lazy"
                                   className="block h-auto max-w-none select-none"
                                   style={{
                                     width: `${10000 / rowCrop.width}%`,
@@ -528,6 +686,7 @@ export default function ReviewPage() {
                                   <button
                                     key={choice}
                                     type="button"
+                                    data-review-choice="true"
                                     aria-pressed={active}
                                     aria-label={`Question ${q.number} choice ${choice}`}
                                     onClick={(e) => {
@@ -550,6 +709,7 @@ export default function ReviewPage() {
                               })}
                               <button
                                 type="button"
+                                data-review-choice="true"
                                 aria-pressed={chosen === ""}
                                 aria-label={`Question ${q.number} Blank`}
                                 onClick={(e) => {
@@ -577,28 +737,93 @@ export default function ReviewPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-end border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-6 py-3.5">
-                <Button
-                  variant="primary"
-                  inlineReason={false}
-                  disabled={!allFlaggedChosen || savingCorrections}
-                  onClick={() => void handleSaveAndNext()}
-                >
-                  {savingCorrections
-                    ? "Saving..."
-                    : !hasGradedAnswers
-                      ? "No graded answers"
-                      : remainingCount > 0
-                        ? `Confirm ${remainingCount} more to save`
-                        : nextPaper
-                          ? "Save and next"
-                          : "Save"}
-                </Button>
-              </div>
+              {flaggedQuestions.length > 0 && (
+                <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 px-5 py-3 backdrop-blur-xs">
+                  <span className="text-xs text-[var(--text-secondary)]">
+                    {identityDirty
+                      ? "Student details will save together with this paper."
+                      : ""}
+                  </span>
+                  <Button
+                    variant="primary"
+                    inlineReason={false}
+                    disabled={!allFlaggedChosen || savingCorrections}
+                    onClick={() => submitCurrentReview()}
+                  >
+                    {savingCorrections
+                      ? "Saving..."
+                      : !hasGradedAnswers
+                        ? "No graded answers"
+                        : remainingCount > 0
+                          ? `Confirm ${remainingCount} more to save`
+                          : nextPaper
+                            ? "Save and next"
+                            : "Save"}
+                  </Button>
+                </div>
+              )}
             </Card>
           )}
         </div>
       )}
+
+      <Dialog
+        open={deleteConfirmOpen && selectedPaper !== null}
+        title="Delete this paper?"
+        description={`Remove "${selectedPaper?.nameText || "Unnamed paper"}" from ${selectedPaper?.quizName || "this quiz"}. This removes its scan and score from the workspace.`}
+        confirmLabel="Delete paper"
+        confirmVariant="danger"
+        busy={savingCorrections}
+        onConfirm={() => {
+          setDeleteConfirmOpen(false);
+          handleDeletePaper();
+        }}
+        onClose={() => setDeleteConfirmOpen(false)}
+      />
+
+      <Dialog
+        open={pendingSwitch !== null}
+        title="Unsaved student details"
+        description="Save your student link and detail edits before switching to another paper, or discard them."
+        confirmLabel="Discard and switch"
+        confirmVariant="danger"
+        onConfirm={() => {
+          const target = pendingSwitch;
+          setPendingSwitch(null);
+          identityBarRef.current?.resetEdits();
+          if (target) selectPaper(target.paper, target.dir);
+        }}
+        onClose={() => setPendingSwitch(null)}
+      >
+        <div className="flex justify-end pt-1">
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              const target = pendingSwitch;
+              if (!identityBarRef.current?.commitPending()) {
+                pushToast("Fix the student name before saving.", "error");
+                setPendingSwitch(null);
+                return;
+              }
+              setPendingSwitch(null);
+              if (target) selectPaper(target.paper, target.dir);
+            }}
+          >
+            Save identity and switch
+          </Button>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={navGuard.dialogOpen}
+        title="Discard unsaved review changes?"
+        description="You have unsaved student details or flagged-question selections on this paper."
+        confirmLabel="Discard changes"
+        confirmVariant="danger"
+        onConfirm={navGuard.confirmDiscard}
+        onClose={navGuard.cancelDiscard}
+      />
 
       <ShortcutsDialog
         open={shortcutsOpen}
