@@ -1,5 +1,7 @@
-from app.answer_sheet_templates.exceptions import UnknownTemplateError
-from app.answer_sheet_templates.layout_spec import ColumnSpecMm, TemplateSpec
+from __future__ import annotations
+
+from app.domain.exceptions import UnknownTemplateError
+from app.domain.templates.layout_spec import ColumnSpecMm, TemplateSpec
 
 TWENTY_QUESTIONS = TemplateSpec(
     template_id="20q_a4",
@@ -56,6 +58,12 @@ TEMPLATE_CATALOG: dict[str, TemplateSpec] = {
     TWENTY_QUESTIONS.template_id: TWENTY_QUESTIONS,
     FIFTY_QUESTIONS.template_id: FIFTY_QUESTIONS,
     HUNDRED_QUESTIONS.template_id: HUNDRED_QUESTIONS,
+}
+
+TEMPLATE_PDF_SOURCE_NAMES: dict[str, str] = {
+    "20q_a4": "autograde20Questions.pdf",
+    "50q_a4": "autograde50Questions.pdf",
+    "100q_a4": "autograde100Questions.pdf",
 }
 
 

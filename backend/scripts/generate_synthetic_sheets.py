@@ -4,9 +4,9 @@ from pathlib import Path
 import cv2
 from PIL import Image
 
-from app.answer_sheet_templates.catalog import list_template_specs
-from app.answer_sheet_templates.layout_spec import TemplateSpec
 from app.config import get_settings
+from app.domain.templates.catalog import list_template_specs
+from app.domain.templates.layout_spec import TemplateSpec
 from tests.synthetic_sheets.generator import generate_synthetic_sheet
 from tests.synthetic_sheets.ground_truth import save_ground_truth
 

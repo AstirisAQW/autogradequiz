@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
 from functools import lru_cache
 
 import cv2
 import numpy as np
 
-from app.answer_sheet_templates.builder import PAGE, build_corner_fiducials
-from app.answer_sheet_templates.geometry import (
+from app.domain.models import BubbleFill, BubbleResult, QuestionFill
+from app.domain.templates.builder import A4_PAGE, build_corner_fiducials
+from app.domain.templates.geometry import (
     ANSWER_CHOICES,
     BUBBLE_OUTLINE_THICKNESS_PX,
     FIDUCIAL_SIZE_MM,
@@ -20,20 +20,11 @@ from app.answer_sheet_templates.geometry import (
     key_version_bubble_radius_px,
     mm_length_to_px,
 )
-from app.answer_sheet_templates.layout_spec import TemplateSpec
-
-
-class BubbleResult(Enum):
-
-    FILLED = "filled"
-    BLANK = "blank"
-    AMBIGUOUS = "ambiguous"
-    MULTIPLE = "multiple"
+from app.domain.templates.layout_spec import TemplateSpec
 
 
 @dataclass(frozen=True)
 class ClassifierThresholds:
-
     blank_peak_floor: float = 0.08
     blank_soft_peak_floor: float = 0.22
     blank_min_mean_gap: float = 0.045
@@ -51,31 +42,15 @@ class ClassifierThresholds:
 DEFAULT_THRESHOLDS = ClassifierThresholds()
 
 
-@dataclass(frozen=True)
-class BubbleFill:
-
-    mean_ink: float
-    result: BubbleResult
-    peak_ink: float = 0.0
-    blob_ratio: float = 0.0
-
-
-@dataclass(frozen=True)
-class QuestionFill:
-
-    result: BubbleResult
-    marked_choices: tuple[str, ...]
-    bubble_fills: tuple[tuple[str, BubbleFill], ...]
-    confidence: float = 0.0
-
-
 def to_grayscale(image: np.ndarray) -> np.ndarray:
     if image.ndim == 2:
         return image
     return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
 
-def circular_mask(shape: tuple[int, int], center_px: tuple[int, int], radius_px: int) -> np.ndarray:
+def circular_mask(
+    shape: tuple[int, int], center_px: tuple[int, int], radius_px: int
+) -> np.ndarray:
     height, width = shape
     y_indices, x_indices = np.ogrid[:height, :width]
     center_x, center_y = center_px
@@ -86,17 +61,43 @@ def circular_mask(shape: tuple[int, int], center_px: tuple[int, int], radius_px:
 @lru_cache(maxsize=16)
 def _canonical_disc_mask(inner_radius: int) -> tuple[np.ndarray, int]:
     diameter = 2 * inner_radius + 1
-    mask = circular_mask((diameter, diameter), (inner_radius, inner_radius), inner_radius)
+    mask = circular_mask(
+        (diameter, diameter), (inner_radius, inner_radius), inner_radius
+    )
     return mask, int(np.count_nonzero(mask))
 
 
-def calibrate_sheet_ink(gray_image: np.ndarray, page: PageSize = PAGE) -> np.ndarray:
+def _uint8_median(values: np.ndarray) -> float:
+    total = values.size
+    if total == 0:
+        return 0.0
+    counts = np.bincount(values.ravel(), minlength=256)
+    cdf = np.cumsum(counts)
+    mid = total // 2
+    if total % 2 == 1:
+        return float(np.searchsorted(cdf, mid + 1))
+    low = int(np.searchsorted(cdf, mid))
+    high = int(np.searchsorted(cdf, mid + 1))
+    return (low + high) * 0.5
+
+
+def calibrate_sheet_ink(
+    gray_image: np.ndarray, page: PageSize = A4_PAGE
+) -> np.ndarray:
     height, width = gray_image.shape[:2]
+    is_uint8 = gray_image.dtype == np.uint8
 
     y0, y1 = int(round(height * 0.81)), int(round(height * 0.93))
     x0, x1 = int(round(width * 0.12)), int(round(width * 0.88))
     paper_patch = gray_image[y0:y1, x0:x1]
-    white = float(np.median(paper_patch)) if paper_patch.size else 255.0
+    if paper_patch.size:
+        white = (
+            _uint8_median(paper_patch)
+            if is_uint8
+            else float(np.median(paper_patch))
+        )
+    else:
+        white = 255.0
 
     fid_px = mm_length_to_px(FIDUCIAL_SIZE_MM, page)
     pad = max(int(round(fid_px * 0.25)), 1)
@@ -111,15 +112,33 @@ def calibrate_sheet_ink(gray_image: np.ndarray, page: PageSize = PAGE) -> np.nda
         if patch.size:
             fid_samples.append(patch.ravel())
 
-    black = float(np.median(np.concatenate(fid_samples))) if fid_samples else 0.0
+    if fid_samples:
+        combined_fid = np.concatenate(fid_samples)
+        black = (
+            _uint8_median(combined_fid)
+            if is_uint8
+            else float(np.median(combined_fid))
+        )
+    else:
+        black = 0.0
     if white - black < 20.0:
         white, black = 255.0, 0.0
+
+    if is_uint8:
+        lut = np.clip(
+            (white - np.arange(256, dtype=np.float32)) / (white - black),
+            0.0,
+            1.0,
+        )
+        return lut[gray_image]
 
     ink = (white - gray_image.astype(np.float32)) / (white - black)
     return np.clip(ink, 0.0, 1.0)
 
 
-def _largest_blob_fraction(dark_mask: np.ndarray, disc_pixel_count: int) -> float:
+def _largest_blob_fraction(
+    dark_mask: np.ndarray, disc_pixel_count: int
+) -> float:
     if disc_pixel_count == 0:
         return 0.0
     dark_count = int(np.count_nonzero(dark_mask))
@@ -153,7 +172,10 @@ def measure_bubble_ink(
     patch = ink_map[y0:y1, x0:x1]
     if patch.size == 0:
         return BubbleFill(
-            mean_ink=0.0, result=BubbleResult.BLANK, peak_ink=0.0, blob_ratio=0.0
+            mean_ink=0.0,
+            result=BubbleResult.BLANK,
+            peak_ink=0.0,
+            blob_ratio=0.0,
         )
 
     diameter = 2 * inner_radius + 1
@@ -164,7 +186,10 @@ def measure_bubble_ink(
         disc_count = int(np.count_nonzero(disc_mask))
     if disc_count == 0:
         return BubbleFill(
-            mean_ink=0.0, result=BubbleResult.BLANK, peak_ink=0.0, blob_ratio=0.0
+            mean_ink=0.0,
+            result=BubbleResult.BLANK,
+            peak_ink=0.0,
+            blob_ratio=0.0,
         )
 
     vals = patch[disc_mask]
@@ -210,14 +235,22 @@ def aggregate_question_fill(
         or is_stray_speck
     ):
         updated = tuple(
-            (c, BubbleFill(bf.mean_ink, BubbleResult.BLANK, bf.peak_ink, bf.blob_ratio))
+            (
+                c,
+                BubbleFill(
+                    bf.mean_ink, BubbleResult.BLANK, bf.peak_ink, bf.blob_ratio
+                ),
+            )
             for c, bf in bubble_fills
         )
         return QuestionFill(
             result=BubbleResult.BLANK,
             marked_choices=(),
             bubble_fills=updated,
-            confidence=max(0.0, thresholds.blank_peak_floor - best.peak_ink),
+            confidence=max(
+                0.0,
+                min(1.0, 1.0 - best.peak_ink / thresholds.blank_stray_max_peak),
+            ),
         )
 
     above_multi = [
@@ -235,7 +268,9 @@ def aggregate_question_fill(
                 c,
                 BubbleFill(
                     bf.mean_ink,
-                    BubbleResult.AMBIGUOUS if c in multi_choices else BubbleResult.BLANK,
+                    BubbleResult.AMBIGUOUS
+                    if c in multi_choices
+                    else BubbleResult.BLANK,
                     bf.peak_ink,
                     bf.blob_ratio,
                 ),
@@ -246,7 +281,7 @@ def aggregate_question_fill(
             result=BubbleResult.MULTIPLE,
             marked_choices=multi_choices,
             bubble_fills=updated,
-            confidence=max(0.0, best.peak_ink - second.peak_ink),
+            confidence=max(0.0, min(1.0, best.peak_ink - second.peak_ink)),
         )
 
     is_filled = (
@@ -255,7 +290,7 @@ def aggregate_question_fill(
     )
     result = BubbleResult.FILLED if is_filled else BubbleResult.AMBIGUOUS
     gap = max(0.0, best.peak_ink - second.peak_ink)
-    confidence = gap + best.mean_ink
+    confidence = max(0.0, min(1.0, (gap + best.mean_ink) / 2.0))
 
     updated = tuple(
         (
@@ -282,7 +317,7 @@ def classify_question(
     template_spec: TemplateSpec,
     question_number: int,
     radius_px: int,
-    page: PageSize = PAGE,
+    page: PageSize = A4_PAGE,
     thresholds: ClassifierThresholds = DEFAULT_THRESHOLDS,
 ) -> QuestionFill:
     bubble_fills = tuple(
@@ -290,7 +325,9 @@ def classify_question(
             choice,
             measure_bubble_ink(
                 ink_map,
-                bubble_position_px(template_spec, question_number, choice_index, page),
+                bubble_position_px(
+                    template_spec, question_number, choice_index, page
+                ),
                 radius_px,
                 thresholds,
             ),
@@ -303,18 +340,25 @@ def classify_question(
 def classify_sheet(
     image: np.ndarray,
     template_spec: TemplateSpec,
-    page: PageSize = PAGE,
+    page: PageSize = A4_PAGE,
     thresholds: ClassifierThresholds = DEFAULT_THRESHOLDS,
     *,
     ink_map: np.ndarray | None = None,
 ) -> dict[int, QuestionFill]:
     resolved_ink = (
-        ink_map if ink_map is not None else calibrate_sheet_ink(to_grayscale(image), page)
+        ink_map
+        if ink_map is not None
+        else calibrate_sheet_ink(to_grayscale(image), page)
     )
     radius_px = bubble_radius_px(template_spec, page)
     return {
         question_number: classify_question(
-            resolved_ink, template_spec, question_number, radius_px, page, thresholds
+            resolved_ink,
+            template_spec,
+            question_number,
+            radius_px,
+            page,
+            thresholds,
         )
         for question_number in range(1, template_spec.question_count + 1)
     }
@@ -322,13 +366,15 @@ def classify_sheet(
 
 def classify_key_version(
     image: np.ndarray,
-    page: PageSize = PAGE,
+    page: PageSize = A4_PAGE,
     thresholds: ClassifierThresholds = DEFAULT_THRESHOLDS,
     *,
     ink_map: np.ndarray | None = None,
 ) -> QuestionFill:
     resolved_ink = (
-        ink_map if ink_map is not None else calibrate_sheet_ink(to_grayscale(image), page)
+        ink_map
+        if ink_map is not None
+        else calibrate_sheet_ink(to_grayscale(image), page)
     )
     radius_px = key_version_bubble_radius_px(page)
     bubble_fills = tuple(

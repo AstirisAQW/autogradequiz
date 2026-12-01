@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 
-from app.answer_sheet_templates.layout_spec import ColumnSpecMm, TemplateSpec
+from app.domain.templates.layout_spec import ColumnSpecMm, TemplateSpec
+
+TEMPLATE_SCHEMA_VERSION = 1
 
 FIDUCIAL_SIZE_MM = 8.0
 ANSWER_CHOICES = ("A", "B", "C", "D", "E")
@@ -28,53 +30,6 @@ class Point:
     y: float
 
 
-@dataclass(frozen=True)
-class TextFieldSpec:
-    id: str
-    x: float
-    y: float
-    width: float
-    height: float
-
-
-@dataclass(frozen=True)
-class AnswerColumn:
-    origin_x: float
-    origin_y: float
-    question_start: int
-    question_end: int
-
-
-@dataclass(frozen=True)
-class AnswerGrid:
-    question_count: int
-    choices: list[str]
-    columns: list[AnswerColumn]
-    row_spacing: float
-    choice_spacing: float
-    bubble_radius: float
-
-
-@dataclass(frozen=True)
-class KeyVersionStrip:
-    choices: list[str]
-    origin_x: float
-    origin_y: float
-    choice_spacing: float
-    bubble_radius: float
-
-
-@dataclass(frozen=True)
-class Template:
-    template_id: str
-    page: PageSize
-    corner_fiducials: dict[str, Point]
-    mid_markers: list[Point]
-    text_fields: list[TextFieldSpec]
-    answer_grid: AnswerGrid
-    key_version_strip: KeyVersionStrip | None = None
-
-
 def mm_to_px(x_mm: float, y_mm: float, page: PageSize) -> tuple[int, int]:
     x_px = int(x_mm / 25.4 * page.dpi)
     y_px = int(y_mm / 25.4 * page.dpi)
@@ -89,7 +44,9 @@ def row_group_count(row_index: int) -> int:
     return row_index // ROW_GROUP_SIZE
 
 
-def row_position_mm(column: ColumnSpecMm, row_index: int, row_spacing_mm: float) -> float:
+def row_position_mm(
+    column: ColumnSpecMm, row_index: int, row_spacing_mm: float
+) -> float:
     row_group_offset_mm = row_group_count(row_index) * ROW_GROUP_GAP_MM
     return column.origin_y_mm + row_index * row_spacing_mm + row_group_offset_mm
 
@@ -114,7 +71,10 @@ def bubble_position_mm(
 
 
 def bubble_position_px(
-    template_spec: TemplateSpec, question_number: int, choice_index: int, page: PageSize
+    template_spec: TemplateSpec,
+    question_number: int,
+    choice_index: int,
+    page: PageSize,
 ) -> tuple[int, int]:
     x_mm, y_mm = bubble_position_mm(template_spec, question_number, choice_index)
     return mm_to_px(x_mm, y_mm, page)
@@ -140,4 +100,3 @@ def key_version_bubble_position_px(
 
 def key_version_bubble_radius_px(page: PageSize) -> int:
     return mm_length_to_px(KEY_VERSION_BUBBLE_RADIUS_MM, page)
-
