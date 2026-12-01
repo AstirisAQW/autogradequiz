@@ -177,20 +177,44 @@ export function GradedSheetOverlay({
 
         return (
           <g key={qNum}>
-            {chosenCenter && (
-              <circle
-                cx={chosenCenter.x}
-                cy={chosenCenter.y}
-                r={ringRadius}
-                fill={
-                  isPartial
-                    ? "rgba(2, 132, 199, 0.14)"
-                    : "rgba(220, 38, 38, 0.12)"
-                }
-                stroke={isPartial ? "#0284c7" : "#dc2626"}
-                strokeWidth={strokeWidth}
-              />
-            )}
+            {chosenCenter &&
+              (isPartial ? (
+                <polygon
+                  points={`${chosenCenter.x},${chosenCenter.y - ringRadius * 1.15} ${chosenCenter.x + ringRadius * 1.15},${chosenCenter.y} ${chosenCenter.x},${chosenCenter.y + ringRadius * 1.15} ${chosenCenter.x - ringRadius * 1.15},${chosenCenter.y}`}
+                  fill="rgba(2, 132, 199, 0.14)"
+                  stroke="#0284c7"
+                  strokeWidth={strokeWidth}
+                />
+              ) : (
+                <g>
+                  <circle
+                    cx={chosenCenter.x}
+                    cy={chosenCenter.y}
+                    r={ringRadius}
+                    fill="rgba(220, 38, 38, 0.12)"
+                    stroke="#dc2626"
+                    strokeWidth={strokeWidth}
+                  />
+                  <line
+                    x1={chosenCenter.x - ringRadius * 0.55}
+                    y1={chosenCenter.y - ringRadius * 0.55}
+                    x2={chosenCenter.x + ringRadius * 0.55}
+                    y2={chosenCenter.y + ringRadius * 0.55}
+                    stroke="#dc2626"
+                    strokeWidth={strokeWidth * 0.85}
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={chosenCenter.x + ringRadius * 0.55}
+                    y1={chosenCenter.y - ringRadius * 0.55}
+                    x2={chosenCenter.x - ringRadius * 0.55}
+                    y2={chosenCenter.y + ringRadius * 0.55}
+                    stroke="#dc2626"
+                    strokeWidth={strokeWidth * 0.85}
+                    strokeLinecap="round"
+                  />
+                </g>
+              ))}
             {accepted.map((expected) => {
               const choiceIdx = ANSWER_CHOICES.indexOf(
                 expected as (typeof ANSWER_CHOICES)[number],
@@ -225,11 +249,32 @@ export function GradedOverlayLegend() {
         Correct
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-[#0284c7] bg-[#0284c7]/15" />
+        <span className="inline-block h-2.5 w-2.5 rotate-45 border-2 border-[#0284c7] bg-[#0284c7]/15" />
         Partial
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-[#dc2626] bg-[#dc2626]/15" />
+        <svg
+          width="11"
+          height="11"
+          viewBox="0 0 12 12"
+          aria-hidden="true"
+          className="shrink-0"
+        >
+          <circle
+            cx="6"
+            cy="6"
+            r="4.5"
+            fill="rgba(220, 38, 38, 0.12)"
+            stroke="#dc2626"
+            strokeWidth="1.6"
+          />
+          <path
+            d="M4 4l4 4M8 4l-4 4"
+            stroke="#dc2626"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+        </svg>
         Wrong
       </span>
       <span className="inline-flex items-center gap-1.5">

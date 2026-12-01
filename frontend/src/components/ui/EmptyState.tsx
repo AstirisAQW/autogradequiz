@@ -22,7 +22,7 @@ export function EmptyState({
     <div
       className={`flex flex-col items-center justify-center rounded-xl border px-6 py-10 text-center ${
         isError
-          ? "border-red-700/30 bg-[#fffafa]"
+          ? "border-[var(--danger-border)] bg-[var(--danger-bg)]/40"
           : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
       }`}
     >

@@ -24,6 +24,7 @@ interface ToastItem {
   message: string;
   actionLabel?: string;
   onAction?: () => void | Promise<void>;
+  durationMs: number;
 }
 
 export type ToastPushFn = (
@@ -40,29 +41,62 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 
 const TONE_CLASSES: Record<ToastTone, string> = {
   success:
-    "border-emerald-700/20 bg-[var(--success-bg)] text-[var(--success-text)]",
-  error: "border-red-700/20 bg-[var(--danger-bg)] text-[var(--danger-text)]",
+    "border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]",
+  error:
+    "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-text)]",
   info: "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]",
 };
+
+interface TimerState {
+  timerId: number | null;
+  startedAt: number;
+  remainingMs: number;
+  hovered: boolean;
+  focused: boolean;
+}
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const nextIdRef = useRef(0);
-  const timersRef = useRef<Map<number, number>>(new Map());
+  const timersRef = useRef<Map<number, TimerState>>(new Map());
 
   const dismiss = useCallback((id: number) => {
-    const timer = timersRef.current.get(id);
-    if (timer !== undefined) {
-      window.clearTimeout(timer);
-      timersRef.current.delete(id);
+    const state = timersRef.current.get(id);
+    if (state?.timerId !== null && state?.timerId !== undefined) {
+      window.clearTimeout(state.timerId);
     }
+    timersRef.current.delete(id);
     setItems((prev) => prev.filter((item) => item.id !== id));
   }, []);
+
+  const syncTimer = useCallback(
+    (id: number, patch: Partial<Pick<TimerState, "hovered" | "focused">>) => {
+      const state = timersRef.current.get(id);
+      if (!state) return;
+      if (patch.hovered !== undefined) state.hovered = patch.hovered;
+      if (patch.focused !== undefined) state.focused = patch.focused;
+
+      if (state.hovered || state.focused) {
+        if (state.timerId !== null) {
+          window.clearTimeout(state.timerId);
+          const elapsed = Date.now() - state.startedAt;
+          state.remainingMs = Math.max(500, state.remainingMs - elapsed);
+          state.timerId = null;
+        }
+      } else if (state.timerId === null) {
+        state.startedAt = Date.now();
+        state.timerId = window.setTimeout(() => dismiss(id), state.remainingMs);
+      }
+    },
+    [dismiss],
+  );
 
   useEffect(() => {
     const timers = timersRef.current;
     return () => {
-      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.forEach((state) => {
+        if (state.timerId !== null) window.clearTimeout(state.timerId);
+      });
       timers.clear();
     };
   }, []);
@@ -76,7 +110,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       nextIdRef.current += 1;
       const id = nextIdRef.current;
       const durationMs =
-        options?.durationMs ?? (options?.actionLabel ? 6500 : 4000);
+        options?.durationMs ??
+        (tone === "error" ? 8000 : options?.actionLabel ? 6500 : 4000);
       setItems((prev) => [
         ...prev,
         {
@@ -85,10 +120,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           message,
           actionLabel: options?.actionLabel,
           onAction: options?.onAction,
+          durationMs,
         },
       ]);
-      const timer = window.setTimeout(() => dismiss(id), durationMs);
-      timersRef.current.set(id, timer);
+      const timerId = window.setTimeout(() => dismiss(id), durationMs);
+      timersRef.current.set(id, {
+        timerId,
+        startedAt: Date.now(),
+        remainingMs: durationMs,
+        hovered: false,
+        focused: false,
+      });
     },
     [dismiss],
   );
@@ -98,13 +140,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        aria-atomic="true"
-        className="pointer-events-none fixed right-6 bottom-6 z-50 flex w-full max-w-sm flex-col gap-2"
+        className="pointer-events-none fixed inset-x-4 bottom-4 z-50 flex flex-col gap-2 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-full sm:max-w-sm"
       >
         {items.map((item) => (
           <div
             key={item.id}
-            role="status"
+            role={item.tone === "error" ? "alert" : "status"}
+            onMouseEnter={() => syncTimer(item.id, { hovered: true })}
+            onMouseLeave={() => syncTimer(item.id, { hovered: false })}
+            onFocus={() => syncTimer(item.id, { focused: true })}
+            onBlur={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                return;
+              }
+              syncTimer(item.id, { focused: false });
+            }}
             className={`pointer-events-auto flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 text-sm shadow-sm ${TONE_CLASSES[item.tone]}`}
           >
             <span>{item.message}</span>

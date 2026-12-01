@@ -13,7 +13,7 @@
 
   --text-primary: #18181b;
   --text-secondary: #52525b;
-  --text-muted: #71717a;
+  --text-muted: #5f5f68;
 
   --border-hairline: rgb(0 0 0 / 0.12);
   --border-strong: rgb(0 0 0 / 0.2);
@@ -23,17 +23,19 @@
   --brand-subtle: #e8f3ee;
   --brand-text: #0b4a36;
 
-  --success: #15803d;
   --success-bg: #dcfce7;
   --success-text: #14532d;
+  --success-border: rgb(22 101 52 / 0.22);
 
   --warning-bg: #fef3c7;
   --warning-text: #92400e;
+  --warning-border: rgb(180 83 9 / 0.25);
 
   --danger: #b91c1c;
   --danger-hover: #991b1b;
   --danger-bg: #fee2e2;
   --danger-text: #7f1d1d;
+  --danger-border: rgb(185 28 28 / 0.25);
 
   color-scheme: light;
 }
@@ -79,10 +81,9 @@ input[type="date"] {
 }
 
 @media (pointer: coarse) {
-  button,
-  a,
-  [role="tab"] {
-    min-height: 48px;
+  [role="tab"],
+  [role="menuitem"] {
+    min-height: 44px;
   }
 }
 

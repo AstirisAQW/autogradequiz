@@ -10,9 +10,9 @@ export interface BadgeProps {
 
 const VARIANT_CLASSES: Record<BadgeVariant, string> = {
   success:
-    "border border-emerald-800/20 bg-[var(--success-bg)] text-[var(--success-text)]",
+    "border border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]",
   warning:
-    "border border-amber-800/25 bg-[var(--warning-bg)] text-[var(--warning-text)]",
+    "border border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]",
 };
 
 const VARIANT_ICONS: Record<BadgeVariant, string> = {
