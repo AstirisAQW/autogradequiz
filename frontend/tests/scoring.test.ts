@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { scorePaper } from "../src/lib/scoring.ts";
+import { resolveQuizKeyForVersion } from "../src/lib/domain/keyVersion.ts";
+import type { Quiz } from "../src/lib/domain/schema.ts";
+import { evaluateQuestionScore, scorePaper } from "../src/lib/domain/scoring.ts";
 
 test("trace-ambiguous case: 5.0% before correction, 10.0% after correction", () => {
   const answerKey = Array(20).fill("A");
@@ -158,4 +160,79 @@ test("supports partial-credit alternate answers and attempted-incorrect points",
   assert.equal(result.earnedPoints, 0.75);
   assert.equal(result.totalPoints, 9);
   assert.ok(Math.abs(result.score - (0.75 / 9) * 100) < 1e-9);
+});
+
+test("ported backend vector: zero total points returns zero score without NaN", () => {
+  const result = scorePaper({
+    answerKey: ["A", "A"],
+    points: [0, 0],
+    answers: ["A", "B"],
+    flags: {},
+    corrections: {},
+  });
+  assert.equal(result.earnedPoints, 0);
+  assert.equal(result.totalPoints, 0);
+  assert.equal(result.score, 0);
+  assert.equal(result.needsReview, false);
+  const q1 = evaluateQuestionScore({
+    questionNumber: 1,
+    answerKey: ["A", "A"],
+    points: [0, 0],
+    answers: ["A", "B"],
+    flags: {},
+    corrections: {},
+  });
+  assert.equal(q1.status, "correct");
+});
+
+test("ported backend vector: rescore partial credit and negative incorrect points", () => {
+  const result = scorePaper({
+    answerKey: ["A+B", "C"],
+    points: [2.0, 1.0],
+    questionRules: [
+      { alternateAnswers: [{ choice: "E", points: 1.0 }], incorrectPoints: -0.5 },
+      {},
+    ],
+    answers: ["E", "D"],
+    flags: {},
+    corrections: {},
+  });
+  assert.equal(result.needsReview, false);
+  assert.equal(result.earnedPoints, 1.0);
+  assert.equal(result.totalPoints, 3.0);
+  assert.ok(Math.abs(result.score - 100 / 3) < 1e-9);
+});
+
+test("ported backend vector: keyVersionFlagged forces needsReview even on clean answers", () => {
+  const result = scorePaper({
+    answerKey: ["A", "B"],
+    answers: ["A", "B"],
+    flags: {},
+    corrections: {},
+    keyVersionFlagged: true,
+  });
+  assert.equal(result.score, 100);
+  assert.equal(result.needsReview, true);
+});
+
+test("ported backend vector: resolveQuizKeyForVersion inherits default points and falls back to A", () => {
+  const quiz: Quiz = {
+    id: "q-1",
+    name: "Multi Key",
+    templateId: "20q_a4",
+    answerKey: ["A", "B"],
+    points: [2, 3],
+    keyVersions: {
+      B: { answerKey: ["C", "D"] },
+    },
+    createdAt: "2026-12-01T00:00:00Z",
+  };
+  const resolvedB = resolveQuizKeyForVersion(quiz, "b");
+  assert.equal(resolvedB.version, "B");
+  assert.deepEqual(resolvedB.answerKey, ["C", "D"]);
+  assert.deepEqual(resolvedB.points, [2, 3]);
+
+  const fallback = resolveQuizKeyForVersion(quiz, "C");
+  assert.equal(fallback.version, "A");
+  assert.deepEqual(fallback.answerKey, ["A", "B"]);
 });

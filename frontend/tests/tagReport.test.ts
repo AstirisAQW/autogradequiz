@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { computeTagReport } from "../src/lib/tagReport.ts";
-import type { Paper, Quiz } from "../src/lib/workspace/schema.ts";
+import type { Paper, Quiz } from "../src/lib/domain/schema.ts";
+import { computeTagReport } from "../src/lib/features/tag-report/tagReport.ts";
 
 const taggedQuiz: Quiz = {
   id: "q1",
@@ -86,4 +86,32 @@ test("computeTagReport keeps Key A and Key B rules/tags isolated per paper", () 
   assert.equal(report.tags[0].earnedPoints, 1);
   assert.equal(report.tags[0].possiblePoints, 4);
   assert.equal(report.tags[0].avgPct, 25);
+});
+
+test("computeTagReport counts gradedPaperCount per tag only for papers whose key version includes that tag", () => {
+  const subsetQuiz: Quiz = {
+    id: "q-sub",
+    name: "Bio",
+    templateId: "20q_a4",
+    answerKey: ["A"],
+    points: [1],
+    questionRules: [{ tags: ["Cells"] }],
+    keyVersions: {
+      B: {
+        answerKey: ["C"],
+        points: [1],
+        questionRules: [{}],
+      },
+    },
+    createdAt: "2026-11-18T00:00:00.000Z",
+  };
+  const report = computeTagReport(subsetQuiz, [
+    { ...makePaper("pA", ["A"]), keyVersion: "A" },
+    { ...makePaper("pB", ["C"]), keyVersion: "B" },
+  ]);
+  assert.equal(report.gradedPaperCount, 2);
+  assert.equal(report.tags.length, 1);
+  assert.equal(report.tags[0].tag, "Cells");
+  assert.equal(report.tags[0].gradedPaperCount, 1);
+  assert.equal(report.tags[0].proficientCount, 1);
 });

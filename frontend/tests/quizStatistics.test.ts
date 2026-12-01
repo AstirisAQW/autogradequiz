@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { computeQuizStatistics } from "../src/lib/quizStatistics.ts";
-import type { Paper, Quiz } from "../src/lib/workspace/schema.ts";
+import type { Paper, Quiz } from "../src/lib/domain/schema.ts";
+import { computeQuizStatistics } from "../src/lib/features/quiz-statistics/quizStatistics.ts";
 
 const quiz: Quiz = {
   id: "q1",

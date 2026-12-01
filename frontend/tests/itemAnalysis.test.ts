@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Paper, Quiz } from "../src/lib/domain/schema.ts";
 import {
   computeItemAnalysis,
   summarizeQuestionResponse,
-} from "../src/lib/itemAnalysis.ts";
-import type { Paper, Quiz } from "../src/lib/workspace/schema.ts";
+} from "../src/lib/features/item-analysis/itemAnalysis.ts";
 
 const sampleQuiz: Quiz = {
   id: "q1",
@@ -139,4 +139,19 @@ test("summarizeQuestionResponse does not treat right Key A answers as distractor
   ]);
   const summary = summarizeQuestionResponse(analysis.questions[0], 2);
   assert.match(summary, /All correct/);
+});
+
+test("computeItemAnalysis calculates discrimination index when 4 or more papers are graded", () => {
+  const papers: Paper[] = [
+    makePaper({ id: "p1", answers: ["A", "B", "D"] }),
+    makePaper({ id: "p2", answers: ["A", "B", "D"] }),
+    makePaper({ id: "p3", answers: ["A", "E", "E"] }),
+    makePaper({ id: "p4", answers: ["E", "E", "E"] }),
+    makePaper({ id: "p5", answers: ["E", "E", "E"] }),
+    makePaper({ id: "p6", answers: ["E", "E", "E"] }),
+  ];
+  const analysis = computeItemAnalysis(sampleQuiz, papers);
+  assert.equal(analysis.gradedPaperCount, 6);
+  // Top 2 (p1, p2) get Q2 right (1.0), bottom 2 (p5, p6) get Q2 wrong (0.0) -> D = 1.0
+  assert.equal(analysis.questions[1].discriminationIndex, 1);
 });

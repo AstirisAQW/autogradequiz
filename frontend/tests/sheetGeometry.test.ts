@@ -10,7 +10,8 @@ import {
   keyVersionBubbleCenterMm,
   questionRegionPercent,
   questionRowBoxMm,
-} from "../src/lib/sheetGeometry.ts";
+  TEMPLATE_SCHEMA_VERSION,
+} from "../src/lib/domain/sheetGeometry.ts";
 
 test("bubbleCenterMm computes coordinates for 20q, 50q, and 100q templates with row group gap", () => {
   assert.deepEqual(bubbleCenterMm(1, 0, 20), { x: 40, y: 60 });
@@ -41,7 +42,7 @@ test("keyVersionBubbleCenterMm matches printed strip coordinates", () => {
   assert.equal(KEY_VERSION_BUBBLE_RADIUS_MM, 2.4);
 });
 
-test("sheetGeometry matches backend template JSON exports for 20q, 50q, and 100q", () => {
+test("sheetGeometry matches versioned backend template JSON exports for 20q, 50q, and 100q", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const templatesDir = path.resolve(here, "../../backend/data/templates");
   const files = [
@@ -54,8 +55,9 @@ test("sheetGeometry matches backend template JSON exports for 20q, 50q, and 100q
     const spec = JSON.parse(
       fs.readFileSync(path.join(templatesDir, rel), "utf8"),
     ) as {
+      template_version: number;
       page: { width_mm: number; height_mm: number };
-      text_fields: Array<{ id: string; label: string }>;
+      text_fields: Array<{ id: string }>;
       answer_grid: {
         question_count: number;
         row_spacing: number;
@@ -76,6 +78,12 @@ test("sheetGeometry matches backend template JSON exports for 20q, 50q, and 100q
         bubble_radius: number;
       };
     };
+
+    assert.equal(
+      spec.template_version,
+      TEMPLATE_SCHEMA_VERSION,
+      `${rel} template_version mismatch`,
+    );
 
     assert.deepEqual(
       spec.text_fields.map((f) => f.id),

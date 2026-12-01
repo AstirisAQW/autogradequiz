@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseRosterCsv } from "../src/lib/rosterCsv.ts";
+import { parseRosterCsv } from "../src/lib/features/roster/rosterCsv.ts";
 
 test("parseRosterCsv parses quoted Last, First names, IDs, classes, and LRN", () => {
   const csv = [
@@ -39,4 +39,19 @@ test("parseRosterCsv supports separate First Name / Last Name columns and quoted
   assert.equal(parsed.rows[0].lastName, 'O"Connor');
   assert.equal(parsed.rows[0].studentCode, "2001");
   assert.equal(parsed.rows[0].className, "11-STEM");
+});
+
+test("parseRosterCsv does not swallow later rows when an unquoted cell contains a stray quote", () => {
+  const csv = [
+    "Name,Student ID",
+    '6" Tall,1001',
+    "Ada Lovelace,1002",
+  ].join("\n");
+
+  const parsed = parseRosterCsv(csv);
+  assert.equal(parsed.rows.length, 2);
+  assert.equal(parsed.rows[0].firstName, '6"');
+  assert.equal(parsed.rows[0].lastName, "Tall");
+  assert.equal(parsed.rows[1].firstName, "Ada");
+  assert.equal(parsed.rows[1].lastName, "Lovelace");
 });
