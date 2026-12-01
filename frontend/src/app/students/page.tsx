@@ -192,6 +192,7 @@ export default function StudentsPage() {
     {
       key: "classes",
       header: "Class",
+      hideBelow: "sm",
       render: (stu) => {
         const names = stu.classIds
           .map((id) => classById.get(id)?.name)
@@ -211,6 +212,7 @@ export default function StudentsPage() {
     {
       key: "externalRef",
       header: "LRN",
+      hideBelow: "md",
       render: (stu) => (
         <span className="text-[var(--text-secondary)] tabular-nums">
           {stu.externalRef || "—"}
@@ -228,6 +230,8 @@ export default function StudentsPage() {
             ref={importInputRef}
             type="file"
             accept=".csv,text/csv"
+            tabIndex={-1}
+            aria-hidden="true"
             onChange={(e) => void handleCsvImport(e)}
             className="sr-only"
           />

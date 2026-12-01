@@ -255,6 +255,7 @@ export default function QuizzesHomePage() {
     {
       key: "format",
       header: "Format",
+      hideBelow: "md",
       render: (q) => (
         <span className="text-[var(--text-secondary)] tabular-nums">
           {q.answerKey.length} questions, A4
@@ -291,6 +292,7 @@ export default function QuizzesHomePage() {
     {
       key: "date",
       header: "Date",
+      hideBelow: "md",
       render: (q) => (
         <span className="text-[var(--text-secondary)] tabular-nums">
           {formatHumanDate(q.date || q.createdAt)}

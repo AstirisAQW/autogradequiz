@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { StudentFormDrawer } from "@/components/roster/StudentFormDrawer";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -130,8 +130,11 @@ export default function StudentDetailPage() {
           description="This student does not exist in this folder."
           nextStep="Return to Students to open or create a student."
           action={
-            <Link href="/students">
-              <Button variant="primary">All students</Button>
+            <Link
+              href="/students"
+              className={buttonClasses({ variant: "primary" })}
+            >
+              All students
             </Link>
           }
         />

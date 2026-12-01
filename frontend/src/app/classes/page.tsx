@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DeleteClassDialog,
   EditClassDialog,
-  InlineNewClassCard,
+  NewClassDialog,
 } from "@/components/roster/ClassModals";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { Button } from "@/components/ui/Button";
@@ -118,11 +118,7 @@ export default function ClassesPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <h1>Classes</h1>
-        <Button
-          variant="primary"
-          onClick={() => setCreatingOpen(true)}
-          disabled={creatingOpen}
-        >
+        <Button variant="primary" onClick={() => setCreatingOpen(true)}>
           New class
         </Button>
       </div>
@@ -133,16 +129,6 @@ export default function ClassesPage() {
           {totalStudents} {totalStudents === 1 ? "student" : "students"}{" "}
           enrolled.
         </p>
-      )}
-
-      {creatingOpen && (
-        <InlineNewClassCard
-          onCreated={async () => {
-            setCreatingOpen(false);
-            await loadClassesPage();
-          }}
-          onCancel={() => setCreatingOpen(false)}
-        />
       )}
 
       {showFilters && classes.length > 0 && (
@@ -250,6 +236,16 @@ export default function ClassesPage() {
           )}
         />
       )}
+
+      <NewClassDialog
+        key={creatingOpen ? "new-class-open" : "new-class-closed"}
+        open={creatingOpen}
+        onCreated={async () => {
+          setCreatingOpen(false);
+          await loadClassesPage();
+        }}
+        onClose={() => setCreatingOpen(false)}
+      />
 
       <EditClassDialog
         key={editingClass?.id ?? "edit-class-closed"}

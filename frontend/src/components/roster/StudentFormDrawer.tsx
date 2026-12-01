@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { Drawer } from "@/components/ui/Drawer";
+import { Dialog } from "@/components/ui/Dialog";
 import { FormField, TextInput } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
 import { getErrorMessage } from "@/lib/domain/format";
@@ -110,10 +110,12 @@ export function StudentFormDrawer({
   }
 
   return (
-    <Drawer
+    <Dialog
       open={open}
       title={student ? "Edit student" : "New student"}
-      subtitle="Student ID links uploaded scans automatically."
+      description="Student ID links uploaded scans automatically."
+      busy={saving}
+      hideFooter
       onClose={onClose}
     >
       <form
@@ -237,6 +239,6 @@ export function StudentFormDrawer({
           </Button>
         </div>
       </form>
-    </Drawer>
+    </Dialog>
   );
 }

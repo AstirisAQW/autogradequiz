@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Dialog } from "@/components/ui/Dialog";
 import { FormField, TextInput } from "@/components/ui/Field";
 import { useToast } from "@/components/ui/Toast";
@@ -10,12 +9,14 @@ import { getErrorMessage } from "@/lib/domain/format";
 import type { ClassWithCount, Student } from "@/lib/domain/schema";
 import { workspaceStore } from "@/lib/features/workspace";
 
-export function InlineNewClassCard({
+export function NewClassDialog({
+  open,
   onCreated,
-  onCancel,
+  onClose,
 }: {
+  open: boolean;
   onCreated: (classId: string) => void | Promise<void>;
-  onCancel: () => void;
+  onClose: () => void;
 }) {
   const { push: pushToast } = useToast();
   const [name, setName] = useState("");
@@ -51,11 +52,18 @@ export function InlineNewClassCard({
   }
 
   return (
-    <Card>
+    <Dialog
+      open={open}
+      title="New class"
+      description="Group students and quizzes by class or section."
+      busy={busy}
+      hideFooter
+      onClose={onClose}
+    >
       <form
         noValidate
         onSubmit={(e) => void handleSubmit(e)}
-        className="space-y-3"
+        className="space-y-4"
       >
         <FormField
           id="new-class-name"
@@ -85,22 +93,21 @@ export function InlineNewClassCard({
             onChange={(e) => setTerm(e.target.value)}
           />
         </FormField>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-hairline)] pt-3">
           <Button
             variant="secondary"
-            size="sm"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={onCancel}
+            onClick={onClose}
             disabled={busy}
           >
             Cancel
           </Button>
-          <Button type="submit" variant="primary" size="sm" disabled={busy}>
+          <Button type="submit" variant="primary" disabled={busy}>
             {busy ? "Creating..." : "Create class"}
           </Button>
         </div>
       </form>
-    </Card>
+    </Dialog>
   );
 }
 

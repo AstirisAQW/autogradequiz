@@ -11,7 +11,7 @@ import {
 import { StudentFormDrawer } from "@/components/roster/StudentFormDrawer";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FormField, SelectInput, TextInput } from "@/components/ui/Field";
@@ -223,8 +223,11 @@ export default function ClassDetailPage() {
           description="This class does not exist in this folder."
           nextStep="Return to Classes to open or create a class."
           action={
-            <Link href="/classes">
-              <Button variant="primary">All classes</Button>
+            <Link
+              href="/classes"
+              className={buttonClasses({ variant: "primary" })}
+            >
+              All classes
             </Link>
           }
         />
@@ -491,8 +494,8 @@ export default function ClassDetailPage() {
           description="Quizzes assigned to this class appear here."
           nextStep="Open Quizzes to create or assign a quiz."
           action={
-            <Link href="/">
-              <Button variant="primary">Open quizzes</Button>
+            <Link href="/" className={buttonClasses({ variant: "primary" })}>
+              Open quizzes
             </Link>
           }
         />
