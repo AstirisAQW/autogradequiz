@@ -7,14 +7,17 @@ import {
 } from "@/lib/domain/rosterRules";
 import type { Paper, Quiz } from "@/lib/domain/schema";
 import { gradeQuizPaper } from "@/lib/features/grading/gradeSheet";
+import {
+  createUploadBatchRunner,
+  type UploadBatchRunner,
+} from "@/lib/features/grading/uploadBatchRunner";
 import { workspaceStore } from "@/lib/features/workspace";
 
 export interface UploadProgressRow {
   localId: string;
   file: File;
   paperId?: string;
-  phase: "grading" | "done" | "failed";
-  progressPct: number;
+  phase: "queued" | "grading" | "done" | "failed";
   statusText: string;
 }
 
@@ -37,10 +40,73 @@ export function usePaperUploadQueue({
 }: UsePaperUploadQueueParams) {
   const [uploads, setUploads] = useState<UploadProgressRow[]>([]);
   const [uploading, setUploading] = useState(false);
-  const pendingQueueRef = useRef<Array<{ localId: string; file: File }>>([]);
-  const activeWorkersRef = useRef(0);
-  const anySucceededRef = useRef(false);
+  const runnerRef = useRef<UploadBatchRunner<File> | null>(null);
   const uploadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const quizIdRef = useRef(quiz.id);
+  const onReloadRef = useRef(onReload);
+
+  useEffect(() => {
+    quizIdRef.current = quiz.id;
+    onReloadRef.current = onReload;
+  }, [quiz.id, onReload]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const runner = createUploadBatchRunner<File>({
+      concurrency: 2,
+      onBatchStart: () => {
+        if (mountedRef.current) setUploading(true);
+      },
+      runJob: async ({ localId, payload: file }) => {
+        if (!mountedRef.current) return false;
+        setUploads((prev) =>
+          prev.map((r) =>
+            r.localId === localId
+              ? { ...r, phase: "grading", statusText: "Grading..." }
+              : r,
+          ),
+        );
+        try {
+          const saved = await gradeQuizPaper(quizIdRef.current, file);
+          if (mountedRef.current) {
+            setUploads((prev) =>
+              prev.map((r) =>
+                r.localId === localId
+                  ? { ...r, paperId: saved.id, phase: "done", statusText: "Done" }
+                  : r,
+              ),
+            );
+          }
+          return true;
+        } catch (err) {
+          if (mountedRef.current) {
+            const message = getErrorMessage(err, "Grading failed.");
+            setUploads((prev) =>
+              prev.map((r) =>
+                r.localId === localId
+                  ? { ...r, phase: "failed", statusText: message }
+                  : r,
+              ),
+            );
+          }
+          return false;
+        }
+      },
+      onBatchDone: (_hadSuccess, stopped) => {
+        if (!stopped && mountedRef.current) {
+          setUploading(false);
+          void onReloadRef.current();
+        }
+      },
+    });
+    runnerRef.current = runner;
+    return () => {
+      mountedRef.current = false;
+      runner.stop();
+      runnerRef.current = null;
+    };
+  }, []);
 
   const regradeInputRef = useRef<HTMLInputElement | null>(null);
   const [regradeTarget, setRegradeTarget] = useState<Paper | null>(null);
@@ -97,81 +163,6 @@ export function usePaperUploadQueue({
     [quiz, papers],
   );
 
-  async function gradeOneUploadRow(
-    localId: string,
-    file: File,
-    notify = true,
-  ): Promise<boolean> {
-    try {
-      const saved = await gradeQuizPaper(quiz.id, file, undefined, { notify });
-      setUploads((prev) =>
-        prev.map((r) =>
-          r.localId === localId
-            ? {
-                ...r,
-                paperId: saved.id,
-                phase: "done",
-                progressPct: 100,
-                statusText: "Done",
-              }
-            : r,
-        ),
-      );
-      return true;
-    } catch (err) {
-      const message = getErrorMessage(err, "Grading failed.");
-      setUploads((prev) =>
-        prev.map((r) =>
-          r.localId === localId
-            ? {
-                ...r,
-                phase: "failed",
-                progressPct: 100,
-                statusText: message,
-              }
-            : r,
-        ),
-      );
-      return false;
-    }
-  }
-
-  function startWorkersIfNeeded() {
-    if (pendingQueueRef.current.length === 0) return;
-    setUploading(true);
-    while (
-      activeWorkersRef.current < 2 &&
-      pendingQueueRef.current.length > 0
-    ) {
-      activeWorkersRef.current += 1;
-      void (async () => {
-        try {
-          while (pendingQueueRef.current.length > 0) {
-            const next = pendingQueueRef.current.shift();
-            if (!next) break;
-            if (await gradeOneUploadRow(next.localId, next.file, false)) {
-              anySucceededRef.current = true;
-            }
-          }
-        } finally {
-          activeWorkersRef.current -= 1;
-          if (
-            activeWorkersRef.current === 0 &&
-            pendingQueueRef.current.length === 0
-          ) {
-            const hadSuccess = anySucceededRef.current;
-            anySucceededRef.current = false;
-            setUploading(false);
-            if (hadSuccess) {
-              workspaceStore.notifyWorkspaceChanged();
-            }
-            await onReload();
-          }
-        }
-      })();
-    }
-  }
-
   async function handleFilesSelected(files: File[]) {
     if (keyUnset) return;
     const validFiles: File[] = [];
@@ -189,33 +180,58 @@ export function usePaperUploadQueue({
       return {
         localId: `${Date.now()}-${uploadSeqRef.current}-${file.name}`,
         file,
-        phase: "grading",
-        progressPct: 45,
-        statusText: "Grading...",
+        phase: "queued",
+        statusText: "Queued",
       };
     });
     setUploads((prev) => [...initialRows, ...prev]);
-    for (const row of initialRows) {
-      pendingQueueRef.current.push({ localId: row.localId, file: row.file });
-    }
-    startWorkersIfNeeded();
+    runnerRef.current?.enqueue(
+      initialRows.map((row) => ({ localId: row.localId, payload: row.file })),
+    );
   }
 
   async function handleRetryUpload(row: UploadProgressRow) {
+    if (row.phase !== "failed") return;
+    const enqueued = runnerRef.current?.enqueueIfAbsent({
+      localId: row.localId,
+      payload: row.file,
+    });
+    if (!enqueued) return;
     setUploads((prev) =>
       prev.map((r) =>
-        r.localId === row.localId
+        r.localId === row.localId && r.phase === "failed"
           ? {
               ...r,
-              phase: "grading",
-              progressPct: 45,
-              statusText: "Retrying...",
+              phase: "queued",
+              statusText: "Queued",
             }
           : r,
       ),
     );
-    pendingQueueRef.current.push({ localId: row.localId, file: row.file });
-    startWorkersIfNeeded();
+  }
+
+  function cancelPendingUploads() {
+    const cancelled = runnerRef.current?.cancelPending() ?? [];
+    if (cancelled.length === 0) return;
+    const cancelledIds = new Set(cancelled);
+    setUploads((prev) => prev.filter((r) => !cancelledIds.has(r.localId)));
+  }
+
+  function dismissCompletedUploads() {
+    setUploads((prev) =>
+      prev.filter(
+        (r) =>
+          r.phase === "grading" || r.phase === "queued" || r.phase === "failed",
+      ),
+    );
+  }
+
+  function dismissUploadRow(localId: string) {
+    setUploads((prev) => prev.filter((r) => r.localId !== localId));
+  }
+
+  function dismissFailedUploads() {
+    setUploads((prev) => prev.filter((r) => r.phase !== "failed"));
   }
 
   function requestRescan(paper: Paper) {
@@ -299,6 +315,10 @@ export function usePaperUploadQueue({
     pointsByPaperId,
     handleFilesSelected,
     handleRetryUpload,
+    cancelPendingUploads,
+    dismissCompletedUploads,
+    dismissUploadRow,
+    dismissFailedUploads,
     requestRescan,
     confirmRescanAndClearCorrections,
     handleRegradeFileChange,

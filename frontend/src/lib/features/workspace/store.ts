@@ -84,10 +84,6 @@ export class InMemoryWorkspaceStore {
     };
   }
 
-  notifyWorkspaceChanged(): void {
-    this.emit();
-  }
-
   private requireSession(): WorkspaceSession {
     if (!this.session) {
       throw new Error("Create or open a workspace first.");
@@ -471,7 +467,6 @@ export class InMemoryWorkspaceStore {
     quizId: string,
     draft: GradedPaperDraft,
     paperId?: string,
-    options?: { notify?: boolean },
   ): Paper {
     const session = this.requireSession();
     const saved = saveGradedPaperInSession(
@@ -482,9 +477,7 @@ export class InMemoryWorkspaceStore {
       paperId,
     );
     this.touchModified(session, true);
-    if (options?.notify !== false) {
-      this.emit();
-    }
+    this.emit();
     return saved;
   }
 

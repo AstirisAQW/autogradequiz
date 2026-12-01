@@ -103,7 +103,7 @@ test("full grading, retroactive roster linking, review, rescore, and ZIP round-t
   assert.equal(store.isDirty(), true);
 
   const file = new File(["scan"], "sheet.png", { type: "image/png" });
-  const paper = await gradeQuizPaper(quiz.id, file, undefined, undefined, {
+  const paper = await gradeQuizPaper(quiz.id, file, undefined, {
     store,
     reader: {
       readSheetImage: async () => fakeReadResponse(),
@@ -175,7 +175,7 @@ test("multi-key version detection flags unconfigured or blank versions in TypeSc
   });
 
   const file = new File(["scan"], "kv_b.png", { type: "image/png" });
-  const paperB = await gradeQuizPaper(quiz.id, file, undefined, undefined, {
+  const paperB = await gradeQuizPaper(quiz.id, file, undefined, {
     store,
     reader: {
       readSheetImage: async () =>
@@ -206,7 +206,6 @@ test("multi-key version detection flags unconfigured or blank versions in TypeSc
   const paperMissingKv = await gradeQuizPaper(
     quiz.id,
     file,
-    undefined,
     undefined,
     {
       store,
@@ -396,7 +395,7 @@ test("submitReview preserves linked student when optional identity keys are unde
     answerKey: Array<string>(20).fill("A"),
   });
   const file = new File(["scan"], "sheet.png", { type: "image/png" });
-  const paper = await gradeQuizPaper(quiz.id, file, undefined, undefined, {
+  const paper = await gradeQuizPaper(quiz.id, file, undefined, {
     store,
     reader: { readSheetImage: async () => fakeReadResponse() },
   });
@@ -469,7 +468,7 @@ test("gradeQuizPaper discards stale scan result if workspace changes while reque
   });
 
   const file = new File(["scan"], "sheet.png", { type: "image/png" });
-  const gradePromise = gradeQuizPaper(quizA.id, file, undefined, undefined, {
+  const gradePromise = gradeQuizPaper(quizA.id, file, undefined, {
     store,
     reader: { readSheetImage: () => pendingRead },
   });
@@ -577,7 +576,7 @@ test("re-scanning an existing paper clears stale detectedKeyVersion and links ne
   });
 
   const file = new File(["scan"], "sheet.png", { type: "image/png" });
-  const initial = await gradeQuizPaper(quiz.id, file, undefined, undefined, {
+  const initial = await gradeQuizPaper(quiz.id, file, undefined, {
     store,
     reader: {
       readSheetImage: async () =>
@@ -600,7 +599,7 @@ test("re-scanning an existing paper clears stale detectedKeyVersion and links ne
   assert.equal(initial.detectedKeyVersion, "B");
   assert.equal(initial.studentId, null);
 
-  const rescanned = await gradeQuizPaper(quiz.id, file, initial.id, undefined, {
+  const rescanned = await gradeQuizPaper(quiz.id, file, initial.id, {
     store,
     reader: {
       readSheetImage: async () =>
@@ -646,11 +645,11 @@ test("deleteClass, deleteStudent, deletePaper, and deleteQuiz cascade references
   });
 
   const file = new File(["scan"], "sheet.png", { type: "image/png" });
-  const p1 = await gradeQuizPaper(quiz.id, file, undefined, undefined, {
+  const p1 = await gradeQuizPaper(quiz.id, file, undefined, {
     store,
     reader: { readSheetImage: async () => fakeReadResponse() },
   });
-  const p2 = await gradeQuizPaper(quiz.id, file, undefined, undefined, {
+  const p2 = await gradeQuizPaper(quiz.id, file, undefined, {
     store,
     reader: { readSheetImage: async () => fakeReadResponse() },
   });
@@ -694,7 +693,7 @@ test("removing a key version resets graded papers to Key A and flags them for re
   });
 
   const file = new File(["scan"], "kv_b.png", { type: "image/png" });
-  const paper = await gradeQuizPaper(quiz.id, file, undefined, undefined, {
+  const paper = await gradeQuizPaper(quiz.id, file, undefined, {
     store,
     reader: {
       readSheetImage: async () =>

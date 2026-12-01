@@ -96,7 +96,6 @@ export async function gradeQuizPaper(
   quizId: string,
   file: File,
   paperId?: string,
-  options?: { notify?: boolean },
   deps?: {
     store?: InMemoryWorkspaceStore;
     reader?: Pick<OpticalReaderPort, "readSheetImage">;
@@ -121,5 +120,5 @@ export async function gradeQuizPaper(
     );
   }
   const draft = buildPaperDraftFromReading(ws.quiz, reading);
-  return store.saveGradedPaper(quizId, draft, paperId, options);
+  return store.saveGradedPaper(quizId, draft, paperId);
 }

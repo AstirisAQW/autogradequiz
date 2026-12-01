@@ -196,7 +196,6 @@ test("empty folder opens with zero autosave, saves manually on click, cleans del
     quiz.id,
     new File(["img"], "sheet.png", { type: "image/png" }),
     "paper.1:rev",
-    undefined,
     {
       store,
       reader: {
