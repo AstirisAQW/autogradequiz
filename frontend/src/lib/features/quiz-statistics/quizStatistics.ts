@@ -1,6 +1,6 @@
-import { scorePaper } from "./scoring.ts";
-import { resolveQuizKeyForVersion } from "./workspace/keyVersion.ts";
-import type { Paper, Quiz } from "./workspace/schema.ts";
+import { resolveQuizKeyForVersion } from "../../domain/keyVersion.ts";
+import type { Paper, Quiz } from "../../domain/schema.ts";
+import { scorePaper } from "../../domain/scoring.ts";
 
 export interface ScoreBandBucket {
   label: string;
@@ -51,7 +51,8 @@ function summarizeNumbers(values: number[]): {
   const sum = sorted.reduce((acc, v) => acc + v, 0);
   const avg = sum / n;
   const mid = Math.floor(n / 2);
-  const median = n % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const median =
+    n % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   const variance =
     sorted.reduce((acc, v) => acc + (v - avg) * (v - avg), 0) / n;
   const stdDev = Math.sqrt(variance);

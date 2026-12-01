@@ -1,14 +1,17 @@
 import {
-  evaluateQuestionScore,
-  rescore,
-  resolveEffectiveChoice,
-} from "./scoring.ts";
-import { ANSWER_CHOICES } from "./types.ts";
-import {
   getAvailableKeyVersions,
   resolveQuizKeyForVersion,
-} from "./workspace/keyVersion.ts";
-import type { KeyVersionId, Paper, Quiz } from "./workspace/schema.ts";
+} from "../../domain/keyVersion.ts";
+import {
+  ANSWER_CHOICES,
+  type KeyVersionId,
+  type Paper,
+  type Quiz,
+} from "../../domain/schema.ts";
+import {
+  evaluateQuestionScore,
+  scorePaper,
+} from "../../domain/scoring.ts";
 
 export interface ChoiceDistribution {
   A: number;
@@ -74,11 +77,21 @@ export function computeItemAnalysis(
       return false;
     }
     if (options?.keyVersion) {
-      return resolveQuizKeyForVersion(quiz, p.keyVersion).version === options.keyVersion;
+      return (
+        resolveQuizKeyForVersion(quiz, p.keyVersion).version ===
+        options.keyVersion
+      );
     }
     return true;
   });
   const gradedPaperCount = gradedPapers.length;
+  const resolvedByPaper = gradedPapers.map(
+    (paper) => versionData ?? resolveQuizKeyForVersion(quiz, paper.keyVersion),
+  );
+  const resolvedAllVersions = multiKeyAll
+    ? availableVersions.map((ver) => resolveQuizKeyForVersion(quiz, ver))
+    : [];
+
   const k =
     gradedPaperCount >= 4
       ? Math.min(
@@ -90,9 +103,8 @@ export function computeItemAnalysis(
     k > 0
       ? gradedPapers
           .map((paper, idx) => {
-            const resolved =
-              versionData ?? resolveQuizKeyForVersion(quiz, paper.keyVersion);
-            const totalScore = rescore({
+            const resolved = resolvedByPaper[idx];
+            const totalScore = scorePaper({
               answerKey: resolved.answerKey,
               points: resolved.points,
               questionRules: resolved.questionRules,
@@ -115,9 +127,7 @@ export function computeItemAnalysis(
       correctKey = versionData.answerKey[qNum - 1] ?? "";
     } else if (multiKeyAll) {
       const distinct = new Set(
-        availableVersions.map(
-          (ver) => resolveQuizKeyForVersion(quiz, ver).answerKey[qNum - 1] ?? "",
-        ),
+        resolvedAllVersions.map((ver) => ver.answerKey[qNum - 1] ?? ""),
       );
       correctKey = distinct.size === 1 ? Array.from(distinct)[0] : "Per key";
     } else {
@@ -134,25 +144,7 @@ export function computeItemAnalysis(
 
     for (let pIdx = 0; pIdx < gradedPapers.length; pIdx += 1) {
       const paper = gradedPapers[pIdx];
-      const resolved =
-        versionData ?? resolveQuizKeyForVersion(quiz, paper.keyVersion);
-      const { choice: effectiveChoice, isUnresolvedFlag } =
-        resolveEffectiveChoice(
-          qNum,
-          paper.answers,
-          paper.flags,
-          paper.corrections,
-        );
-
-      if (isUnresolvedFlag) {
-        flaggedCount += 1;
-        const flaggedRaw = paper.answers[qNum - 1] ?? "";
-        recordChoiceBucket(choiceCounts, flaggedRaw);
-        recordChoiceBucket(wrongChoiceCounts, flaggedRaw);
-        continue;
-      }
-
-      recordChoiceBucket(choiceCounts, effectiveChoice);
+      const resolved = resolvedByPaper[pIdx];
       const evalRes = evaluateQuestionScore({
         questionNumber: qNum,
         answerKey: resolved.answerKey,
@@ -162,12 +154,22 @@ export function computeItemAnalysis(
         flags: paper.flags,
         corrections: paper.corrections,
       });
+
+      if (evalRes.status === "flagged") {
+        flaggedCount += 1;
+        const flaggedRaw = paper.answers[qNum - 1] ?? "";
+        recordChoiceBucket(choiceCounts, flaggedRaw);
+        recordChoiceBucket(wrongChoiceCounts, flaggedRaw);
+        continue;
+      }
+
+      recordChoiceBucket(choiceCounts, evalRes.effectiveChoice);
       if (evalRes.status === "correct") {
         correctCount += 1;
         creditRatioSum += 1;
         correctIndices.add(pIdx);
       } else {
-        recordChoiceBucket(wrongChoiceCounts, effectiveChoice);
+        recordChoiceBucket(wrongChoiceCounts, evalRes.effectiveChoice);
         if (evalRes.status === "partial" && evalRes.max > 0) {
           creditRatioSum += Math.max(0, evalRes.earned / evalRes.max);
         }

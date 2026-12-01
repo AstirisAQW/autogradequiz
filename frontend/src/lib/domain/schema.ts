@@ -1,8 +1,22 @@
+export const TEMPLATE_QUESTION_COUNTS = {
+  "20q_a4": 20,
+  "50q_a4": 50,
+  "100q_a4": 100,
+} as const;
+
+export type TemplateId = keyof typeof TEMPLATE_QUESTION_COUNTS;
+
+export const ANSWER_CHOICES = ["A", "B", "C", "D", "E"] as const;
+
+export type AnswerChoice = (typeof ANSWER_CHOICES)[number];
+export type CorrectionValue = AnswerChoice | "";
+
 export type FlagReason = "ambiguous" | "multiple";
 export type PaperStatus = "done";
 export type KeyVersionId = "A" | "B" | "C" | "D";
 
 export const KEY_VERSION_IDS: readonly KeyVersionId[] = ["A", "B", "C", "D"];
+export const WORKSPACE_BUNDLE_VERSION = 1 as const;
 
 export interface FolderSummary {
   name: string;
@@ -12,7 +26,10 @@ export interface FolderSummary {
   studentCount: number;
   quizCount: number;
   paperCount: number;
-  needsReviewCount?: number;
+  needsReviewCount: number;
+  isDirty?: boolean;
+  lastExportedAt?: string | null;
+  linkedFolderName?: string | null;
 }
 
 export interface AlternateAnswerRule {
@@ -46,11 +63,6 @@ export interface Quiz {
   createdAt: string;
 }
 
-export interface PaperImagePaths {
-  raw: string;
-  aligned: string;
-}
-
 export interface Paper {
   id: string;
   quizId: string;
@@ -65,11 +77,11 @@ export interface Paper {
   dateText: string;
   classText: string;
   studentIdText?: string;
+  headerConfidence?: Record<string, number>;
   studentId: string | null;
   corrections: Record<number, string>;
   score: number;
   needsReview: boolean;
-  imagePaths?: PaperImagePaths;
   createdAt: string;
 }
 
@@ -140,4 +152,16 @@ export interface StudentDetail {
   student: Student;
   classes: ClassRecord[];
   gradedPapers: StudentGradedPaperItem[];
+}
+
+export interface WorkspaceBundleV1 {
+  schemaVersion: typeof WORKSPACE_BUNDLE_VERSION;
+  name: string;
+  createdAt: string;
+  lastModified: string;
+  classes: ClassRecord[];
+  students: Student[];
+  quizzes: Quiz[];
+  papersByQuiz: Record<string, Paper[]>;
+  alignedPreviews?: Record<string, string>;
 }

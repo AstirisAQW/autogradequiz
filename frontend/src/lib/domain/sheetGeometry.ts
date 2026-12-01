@@ -1,3 +1,7 @@
+import { TEMPLATE_SCHEMA_VERSION } from "./readerContract.ts";
+
+export { TEMPLATE_SCHEMA_VERSION };
+
 interface TemplateColumnSpec {
   originX: number;
   originY: number;

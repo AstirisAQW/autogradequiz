@@ -1,3 +1,5 @@
+import { parseFullName } from "../../domain/rosterRules.ts";
+
 export interface ParsedRosterRow {
   studentCode: string;
   firstName: string;
@@ -29,7 +31,7 @@ function parseCsvMatrix(raw: string): string[][] {
       continue;
     }
 
-    if (ch === '"') {
+    if (ch === '"' && cell.length === 0) {
       inQuotes = true;
     } else if (ch === ",") {
       row.push(cell.trim());
@@ -56,23 +58,6 @@ function parseCsvMatrix(raw: string): string[][] {
   return rows;
 }
 
-function splitFullName(fullName: string): { firstName: string; lastName: string } | null {
-  const cleaned = fullName.trim();
-  if (!cleaned) return null;
-  if (cleaned.includes(",")) {
-    const [last, ...rest] = cleaned.split(",");
-    const first = rest.join(" ").trim();
-    if (!last.trim() || !first) return null;
-    return { firstName: first, lastName: last.trim() };
-  }
-  const parts = cleaned.split(/\s+/).filter(Boolean);
-  if (parts.length < 2) return null;
-  return {
-    firstName: parts.slice(0, -1).join(" "),
-    lastName: parts[parts.length - 1],
-  };
-}
-
 function findColumnIndex(headers: string[], aliases: string[]): number {
   return headers.findIndex((h) => aliases.includes(h));
 }
@@ -87,7 +72,10 @@ export function parseRosterCsv(text: string): {
   }
 
   const headers = matrix[0].map((h) =>
-    h.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, ""),
+    h
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, ""),
   );
 
   const codeIdx = findColumnIndex(headers, [
@@ -110,7 +98,7 @@ export function parseRosterCsv(text: string): {
     let lastName = lastIdx >= 0 ? (cells[lastIdx] ?? "").trim() : "";
 
     if ((!firstName || !lastName) && fullIdx >= 0) {
-      const split = splitFullName(cells[fullIdx] ?? "");
+      const split = parseFullName(cells[fullIdx] ?? "");
       if (split) {
         firstName = split.firstName;
         lastName = split.lastName;
