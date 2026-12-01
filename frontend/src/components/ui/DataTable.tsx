@@ -4,9 +4,15 @@ export interface DataTableColumn<T> {
   key: string;
   header: string;
   align?: "left" | "right";
+  hideBelow?: "sm" | "md";
   className?: string;
   render: (row: T) => ReactNode;
 }
+
+const HIDE_BELOW_CLASSES = {
+  sm: "hidden sm:table-cell",
+  md: "hidden md:table-cell",
+} as const;
 
 export interface DataTableProps<T> {
   rows: T[];
@@ -38,15 +44,19 @@ export function DataTable<T>({
             {columns.map((col) => (
               <th
                 key={col.key}
+                scope="col"
                 className={`px-4 py-2.5 text-xs font-semibold whitespace-nowrap text-[var(--text-secondary)] ${
                   col.align === "right" ? "text-right" : "text-left"
-                } ${col.className ?? ""}`}
+                } ${col.hideBelow ? HIDE_BELOW_CLASSES[col.hideBelow] : ""} ${col.className ?? ""}`}
               >
                 {col.header}
               </th>
             ))}
             {renderActions && (
-              <th className="px-4 py-2.5 text-right text-xs font-semibold whitespace-nowrap text-[var(--text-secondary)]">
+              <th
+                scope="col"
+                className="px-4 py-2.5 text-right text-xs font-semibold whitespace-nowrap text-[var(--text-secondary)]"
+              >
                 {actionsHeaderSrOnly ? (
                   <span className="sr-only">Actions</span>
                 ) : (
@@ -60,8 +70,6 @@ export function DataTable<T>({
           {rows.map((row) => (
             <tr
               key={rowKey(row)}
-              tabIndex={onRowClick ? 0 : undefined}
-              role={onRowClick ? "button" : undefined}
               onClick={
                 onRowClick
                   ? (e) => {
@@ -77,26 +85,9 @@ export function DataTable<T>({
                     }
                   : undefined
               }
-              onKeyDown={
-                onRowClick
-                  ? (e) => {
-                      if (e.key !== "Enter" && e.key !== " ") return;
-                      const target = e.target as HTMLElement | null;
-                      if (
-                        target?.closest(
-                          'button, a, input, select, [data-stop-row="true"]',
-                        )
-                      ) {
-                        return;
-                      }
-                      e.preventDefault();
-                      onRowClick(row);
-                    }
-                  : undefined
-              }
               className={`transition-colors ${
                 onRowClick
-                  ? "cursor-pointer hover:bg-black/[0.02] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--brand)]"
+                  ? "cursor-pointer hover:bg-black/[0.02]"
                   : "hover:bg-black/[0.02]"
               }`}
             >
@@ -105,7 +96,7 @@ export function DataTable<T>({
                   key={col.key}
                   className={`px-4 py-3 text-[var(--text-primary)] ${
                     col.align === "right" ? "text-right" : "text-left"
-                  } ${col.className ?? ""}`}
+                  } ${col.hideBelow ? HIDE_BELOW_CLASSES[col.hideBelow] : ""} ${col.className ?? ""}`}
                 >
                   {col.render(row)}
                 </td>

@@ -19,13 +19,11 @@ export type ActionMenuEntry =
 
 export interface ActionMenuProps {
   label?: string;
-  align?: "left" | "right";
   items: ActionMenuEntry[];
 }
 
 export function ActionMenu({
   label = "More actions",
-  align = "right",
   items,
 }: ActionMenuProps) {
   const [open, setOpen] = useState(false);
@@ -39,8 +37,7 @@ export function ActionMenu({
 
     const btnRect = btn.getBoundingClientRect();
     const menuRect = menu.getBoundingClientRect();
-    const rawLeft =
-      align === "left" ? btnRect.left : btnRect.right - menuRect.width;
+    const rawLeft = btnRect.right - menuRect.width;
     const maxLeft = Math.max(8, window.innerWidth - menuRect.width - 8);
     const left = Math.min(Math.max(8, rawLeft), maxLeft);
 
@@ -63,7 +60,7 @@ export function ActionMenu({
     return () => {
       menu.style.visibility = "hidden";
     };
-  }, [open, align]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -171,8 +168,8 @@ export function ActionMenu({
 
               const itemCls = `block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium transition-colors ${
                 entry.variant === "danger"
-                  ? "text-[var(--danger)] hover:bg-[var(--danger-bg)]"
-                  : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                  ? "text-[var(--danger)] hover:bg-[var(--danger-bg)] focus-visible:bg-[var(--danger-bg)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--danger)]"
+                  : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] focus-visible:bg-[var(--bg-subtle)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--brand)]"
               }`;
 
               if (entry.href) {
