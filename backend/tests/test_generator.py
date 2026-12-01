@@ -2,9 +2,9 @@ import json
 
 import numpy as np
 
-from app.answer_sheet_templates.builder import PAGE
-from app.answer_sheet_templates.catalog import TWENTY_QUESTIONS
-from app.answer_sheet_templates.geometry import mm_to_px
+from app.domain.templates.builder import A4_PAGE
+from app.domain.templates.catalog import TWENTY_QUESTIONS
+from app.domain.templates.geometry import mm_to_px
 from tests.synthetic_sheets.generator import generate_synthetic_sheet
 from tests.synthetic_sheets.ground_truth import (
     save_ground_truth,
@@ -36,7 +36,7 @@ def test_different_seeds_produce_different_sheets():
 
 def test_generated_image_matches_page_dimensions():
     sheet = generate_synthetic_sheet(TWENTY_QUESTIONS, seed=1)
-    width_px, height_px = mm_to_px(PAGE.width_mm, PAGE.height_mm, PAGE)
+    width_px, height_px = mm_to_px(A4_PAGE.width_mm, A4_PAGE.height_mm, A4_PAGE)
 
     assert sheet.image.shape == (height_px, width_px, 3)
 

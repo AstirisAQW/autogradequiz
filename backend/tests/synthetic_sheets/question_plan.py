@@ -5,8 +5,8 @@ from enum import Enum
 
 import numpy as np
 
-from app.answer_sheet_templates.geometry import ANSWER_CHOICES
-from app.answer_sheet_templates.layout_spec import TemplateSpec
+from app.domain.templates.geometry import ANSWER_CHOICES
+from app.domain.templates.layout_spec import TemplateSpec
 
 
 class QuestionMarkKind(Enum):

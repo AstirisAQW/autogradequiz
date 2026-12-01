@@ -4,16 +4,16 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from app.answer_sheet_templates.builder import PAGE
-from app.answer_sheet_templates.geometry import (
+from app.adapters.renderer import draw_text_field_values, render_sheet
+from app.domain.templates.builder import A4_PAGE
+from app.domain.templates.geometry import (
     KEY_VERSION_CHOICES,
     PageSize,
     bubble_radius_px,
     key_version_bubble_position_px,
     key_version_bubble_radius_px,
 )
-from app.answer_sheet_templates.layout_spec import TemplateSpec
-from app.sheet_rendering.renderer import draw_text_field_values, render_sheet
+from app.domain.templates.layout_spec import TemplateSpec
 from tests.synthetic_sheets.mark_drawing import draw_marks_for_plan, draw_perfect_mark
 from tests.synthetic_sheets.question_plan import QuestionPlan, generate_question_plans
 from tests.synthetic_sheets.scan_artifacts import ScanArtifacts, apply_scan_artifacts
@@ -42,7 +42,7 @@ class SyntheticSheet:
 def generate_synthetic_sheet(
     template_spec: TemplateSpec,
     seed: int,
-    page: PageSize = PAGE,
+    page: PageSize = A4_PAGE,
     answer_key: list[str] | None = None,
     header_values: dict[str, str] | None = None,
     key_version: str | None = None,
