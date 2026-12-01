@@ -186,10 +186,11 @@ export function AnswerDetailDialog({
     <Dialog
       open={open}
       title={`Question ${questionNumber ?? ""}, ${activeVersionLabel}`}
+      size="md"
       hideFooter
       onClose={onClose}
     >
-      <div className="max-h-[65vh] space-y-4 overflow-y-auto pr-1">
+      <div className="space-y-4">
         <div className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2 text-xs">
           <span className="text-[var(--text-secondary)]">
             Maximum possible credit
@@ -241,7 +242,7 @@ export function AnswerDetailDialog({
                   type="button"
                   onClick={() => togglePrimaryChoice(ch)}
                   aria-pressed={active}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full border text-[0.8125rem] font-semibold transition-colors ${
+                  className={`flex h-9 w-9 items-center justify-center rounded-full border text-[0.8125rem] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:w-10 ${
                     active
                       ? "border-[var(--brand)] bg-[var(--brand)] text-white"
                       : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--brand)]"
@@ -414,7 +415,7 @@ export function AnswerDetailDialog({
         </div>
 
         {error && (
-          <div className="rounded-lg border border-red-300 bg-[var(--danger-bg)] px-3 py-2 text-[0.8125rem] text-[var(--danger-text)]">
+          <div className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[0.8125rem] text-[var(--danger-text)]">
             {error}
           </div>
         )}

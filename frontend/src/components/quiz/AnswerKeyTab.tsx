@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import { AnswerDetailDialog } from "@/components/quiz/AnswerDetailDialog";
 import { AnswerKeyGrid } from "@/components/quiz/AnswerKeyGrid";
 import { ActionMenu } from "@/components/ui/ActionMenu";
@@ -26,6 +27,7 @@ export function AnswerKeyTab({
   onSaved,
 }: AnswerKeyTabProps) {
   const { push: pushToast } = useToast();
+  const versionTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const {
     questionCount,
     enabledVersions,
@@ -78,15 +80,38 @@ export function AnswerKeyTab({
             aria-label="Answer key versions"
             className="inline-flex flex-wrap items-center gap-1 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5"
           >
-            {enabledVersions.map((ver) => {
+            {enabledVersions.map((ver, idx) => {
               const selected = ver === effectiveActiveVersion;
               return (
                 <button
                   key={ver}
+                  ref={(el) => {
+                    versionTabRefs.current[idx] = el;
+                  }}
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
                   onClick={() => setActiveVersion(ver)}
+                  onKeyDown={(e) => {
+                    let nextIdx: number | null = null;
+                    if (e.key === "ArrowRight") {
+                      nextIdx = (idx + 1) % enabledVersions.length;
+                    } else if (e.key === "ArrowLeft") {
+                      nextIdx =
+                        (idx - 1 + enabledVersions.length) %
+                        enabledVersions.length;
+                    } else if (e.key === "Home") {
+                      nextIdx = 0;
+                    } else if (e.key === "End") {
+                      nextIdx = enabledVersions.length - 1;
+                    }
+                    if (nextIdx !== null) {
+                      e.preventDefault();
+                      setActiveVersion(enabledVersions[nextIdx]);
+                      versionTabRefs.current[nextIdx]?.focus();
+                    }
+                  }}
                   className={`min-h-8 rounded-lg px-3 py-1.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
                     selected
                       ? "bg-[var(--brand)] font-semibold text-white"
@@ -114,6 +139,8 @@ export function AnswerKeyTab({
             ref={keyFileRef}
             type="file"
             accept="image/png,image/jpeg"
+            tabIndex={-1}
+            aria-hidden="true"
             onChange={(e) => void handleScanMasterKey(e)}
             className="sr-only"
           />
@@ -157,24 +184,16 @@ export function AnswerKeyTab({
         </div>
       </div>
 
-      {quiz.answerKey.some((a) => !a) && (
-        <div className="flex items-center gap-2.5 rounded-xl border border-amber-700/25 bg-[var(--warning-bg)] px-4 py-3 text-[0.8125rem] font-medium text-[var(--warning-text)]">
-          <WarningIcon />
-          <span>
-            Answer key not set yet. Select bubbles below or use Scan key from
-            sheet, then save to enable grading.
-          </span>
-        </div>
-      )}
-
       {isDirty ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-700/25 bg-[var(--warning-bg)] px-4 py-3 text-[0.8125rem]">
+        <div className="sticky top-14 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-[0.8125rem] shadow-sm lg:top-3">
           <div className="flex items-center gap-2.5 font-medium text-[var(--warning-text)]">
             <WarningIcon />
             <span>
-              {paperCount > 0
-                ? `Unsaved changes. Saving will regrade ${paperCount} ${paperCount === 1 ? "paper" : "papers"}.`
-                : "Unsaved changes."}
+              {anyIncomplete
+                ? `${activeDraft.answerKey.filter(Boolean).length} of ${questionCount} answered on Key ${effectiveActiveVersion} — fill remaining questions to save.`
+                : paperCount > 0
+                  ? `Unsaved changes. Saving will regrade ${paperCount} ${paperCount === 1 ? "paper" : "papers"}.`
+                  : "Unsaved changes to answer key."}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -199,6 +218,14 @@ export function AnswerKeyTab({
               {savingKey ? "Saving..." : "Save answer key"}
             </Button>
           </div>
+        </div>
+      ) : quiz.answerKey.some((a) => !a) ? (
+        <div className="flex items-center gap-2.5 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-[0.8125rem] font-medium text-[var(--warning-text)]">
+          <WarningIcon />
+          <span>
+            Answer key not set yet. Type A–E or click bubbles below (or scan a
+            master sheet), then save to enable grading.
+          </span>
         </div>
       ) : (
         <p className="text-[0.8125rem] text-[var(--text-secondary)]">
@@ -297,7 +324,7 @@ export function AnswerKeyTab({
                   setBulkPointsStr(preset);
                   setBulkPointsTouched(false);
                 }}
-                className={`min-h-8 rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors ${
+                className={`min-h-8 rounded-md border px-2.5 py-1 text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
                   bulkPointsStr === preset
                     ? "border-[var(--brand)] bg-[var(--brand-subtle)] text-[var(--brand-text)]"
                     : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
