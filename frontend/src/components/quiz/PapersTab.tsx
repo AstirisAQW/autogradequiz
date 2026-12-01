@@ -61,6 +61,10 @@ export function PapersTab({
     pointsByPaperId,
     handleFilesSelected,
     handleRetryUpload,
+    cancelPendingUploads,
+    dismissCompletedUploads,
+    dismissUploadRow,
+    dismissFailedUploads,
     requestRescan,
     confirmRescanAndClearCorrections,
     handleRegradeFileChange,
@@ -94,9 +98,16 @@ export function PapersTab({
       header: "Student",
       render: (row) => (
         <div>
-          <div className="font-semibold text-[var(--text-primary)]">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleSelectPaperRow(row);
+            }}
+            className="text-left font-semibold text-[var(--text-primary)] hover:text-[var(--brand-text)] hover:underline focus-visible:rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)]"
+          >
             {getPaperDisplayName(row)}
-          </div>
+          </button>
           <div className="text-xs text-[var(--text-secondary)] tabular-nums">
             {formatPaperSubline(row)}
           </div>
@@ -199,75 +210,142 @@ export function PapersTab({
         ref={regradeInputRef}
         type="file"
         accept="image/png,image/jpeg"
+        tabIndex={-1}
+        aria-hidden="true"
         onChange={(e) => void handleRegradeFileChange(e)}
         className="sr-only"
       />
 
-      {uploads.length > 0 && (
-        <Card
-          padded={false}
-          className="divide-y divide-[var(--border-hairline)]"
-        >
-          {uploads.map((row) => {
-            const savedPaper = row.paperId
-              ? paperById.get(row.paperId)
-              : undefined;
-            const effectivePhase =
-              savedPaper && row.phase !== "grading" ? "done" : row.phase;
-            const effectiveStatusText =
-              savedPaper && row.phase !== "grading" ? "Done" : row.statusText;
-            const effectivePct =
-              effectivePhase === "done" || effectivePhase === "failed"
-                ? 100
-                : row.progressPct;
-            return (
+      {uploads.length > 0 && (() => {
+        const doneCount = uploads.filter(
+          (r) =>
+            r.phase === "done" ||
+            (r.paperId && paperById.has(r.paperId) && r.phase !== "grading"),
+        ).length;
+        const failedRows = uploads.filter((r) => r.phase === "failed");
+        const activeRows = uploads.filter((r) => r.phase === "grading");
+        const queuedCount = uploads.filter((r) => r.phase === "queued").length;
+        const finishedCount = doneCount + failedRows.length;
+        const progressRatio =
+          uploads.length > 0 ? Math.min(1, finishedCount / uploads.length) : 0;
+        const visibleRows = [...activeRows, ...failedRows];
+
+        return (
+          <Card
+            padded={false}
+            className="divide-y divide-[var(--border-hairline)]"
+          >
+            <div className="space-y-2 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-medium text-[var(--text-primary)] tabular-nums">
+                  {uploading
+                    ? `Grading ${finishedCount} of ${uploads.length} ${uploads.length === 1 ? "paper" : "papers"}`
+                    : `${doneCount} of ${uploads.length} ${uploads.length === 1 ? "paper" : "papers"} graded`}
+                  <span className="ml-2 font-normal text-[var(--text-secondary)]">
+                    {[
+                      activeRows.length > 0
+                        ? `${activeRows.length} active`
+                        : null,
+                      queuedCount > 0 ? `${queuedCount} queued` : null,
+                      failedRows.length > 0
+                        ? `${failedRows.length} failed`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {queuedCount > 0 && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={cancelPendingUploads}
+                    >
+                      Cancel remaining ({queuedCount})
+                    </Button>
+                  )}
+                  {doneCount > 0 && !uploading && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={dismissCompletedUploads}
+                    >
+                      Dismiss completed
+                    </Button>
+                  )}
+                  {failedRows.length > 0 && !uploading && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={dismissFailedUploads}
+                    >
+                      Dismiss failed
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Paper grading progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(progressRatio * 100)}
+                className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]"
+              >
+                <div
+                  className={`h-full origin-left transition-transform duration-300 motion-reduce:transition-none ${
+                    failedRows.length > 0 && !uploading
+                      ? "bg-[var(--danger)]"
+                      : "bg-[var(--brand)]"
+                  }`}
+                  style={{ transform: `scaleX(${progressRatio})` }}
+                />
+              </div>
+            </div>
+
+            {visibleRows.map((row) => (
               <div
                 key={row.localId}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-xs"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate font-medium text-[var(--text-primary)]">
-                      {row.file.name}
-                    </span>
-                    <span
-                      className={
-                        effectivePhase === "failed"
-                          ? "text-[var(--danger)]"
-                          : effectivePhase === "done"
-                            ? "text-[var(--success)]"
-                            : "text-[var(--text-secondary)]"
-                      }
-                    >
-                      {effectiveStatusText}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-                    <div
-                      className={`h-full transition-all duration-300 ${
-                        effectivePhase === "failed"
-                          ? "bg-[var(--danger)]"
-                          : "bg-[var(--brand)]"
-                      }`}
-                      style={{ width: `${effectivePct}%` }}
-                    />
-                  </div>
-                </div>
-                {effectivePhase === "failed" && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={uploading}
-                    onClick={() => void handleRetryUpload(row)}
+                  <span className="block truncate font-medium text-[var(--text-primary)]">
+                    {row.file.name}
+                  </span>
+                  <span
+                    className={
+                      row.phase === "failed"
+                        ? "text-[var(--danger)]"
+                        : "text-[var(--text-secondary)]"
+                    }
                   >
-                    Retry
-                  </Button>
+                    {row.statusText}
+                  </span>
+                </div>
+                {row.phase === "failed" && (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void handleRetryUpload(row)}
+                    >
+                      Retry
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => dismissUploadRow(row.localId)}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
                 )}
               </div>
-            );
-          })}
-        </Card>
-      )}
+            ))}
+          </Card>
+        );
+      })()}
 
       {papers.length === 0 ? (
         keyUnset ? (
@@ -298,7 +376,7 @@ export function PapersTab({
         )
       ) : (
         <>
-          <ul className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] sm:hidden">
+          <ul className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] md:hidden">
             {sortedPapers.map((row) => {
               const pts =
                 pointsByPaperId.get(row.id) ?? computePaperPoints(quiz, row);
@@ -320,9 +398,13 @@ export function PapersTab({
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="truncate font-semibold text-[var(--text-primary)]">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectPaperRow(row)}
+                        className="block max-w-full truncate rounded text-left font-semibold text-[var(--text-primary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)]"
+                      >
                         {getPaperDisplayName(row)}
-                      </div>
+                      </button>
                       <div className="text-xs text-[var(--text-secondary)] tabular-nums">
                         {formatPaperSubline(row)}
                       </div>
@@ -359,7 +441,7 @@ export function PapersTab({
             })}
           </ul>
 
-          <div className="hidden sm:block">
+          <div className="hidden md:block">
             <DataTable
               rows={sortedPapers}
               columns={columns}

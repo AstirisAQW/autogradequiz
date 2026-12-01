@@ -61,7 +61,7 @@ export function PaperInspectionDrawer({
   const [answerDraft, setAnswerDraft] = useState<Record<number, string>>({});
   const [savingAnswers, setSavingAnswers] = useState(false);
   const [discardAnswersAction, setDiscardAnswersAction] = useState<
-    "done" | "close" | null
+    "done" | "close" | "rescan" | null
   >(null);
 
   const availableKeyVersions = getAvailableKeyVersions(quiz);
@@ -74,13 +74,17 @@ export function PaperInspectionDrawer({
   const viewShowKeyVersion =
     availableKeyVersions.length > 1 || Boolean(paper?.keyVersionFlagged);
 
-  function requestExitAnswerEdit(action: "done" | "close") {
+  function requestExitAnswerEdit(action: "done" | "close" | "rescan") {
     if (editingAnswers && Object.keys(answerDraft).length > 0) {
       setDiscardAnswersAction(action);
       return;
     }
     if (action === "close") {
       onClose();
+    } else if (action === "rescan") {
+      setEditingAnswers(false);
+      setAnswerDraft({});
+      if (paper) onRequestRescan(paper);
     } else {
       setEditingAnswers(false);
       setAnswerDraft({});
@@ -158,6 +162,7 @@ export function PaperInspectionDrawer({
     <>
       <Drawer
         open={paper !== null}
+        wide={editingAnswers}
         title={paper?.nameText || "Unnamed paper"}
         subtitle={
           paper && resolvedPoints
@@ -184,7 +189,7 @@ export function PaperInspectionDrawer({
                       type="button"
                       aria-pressed={viewOverlayMode === "graded"}
                       onClick={() => setViewOverlayMode("graded")}
-                      className={`rounded-md px-2.5 py-1 transition-colors ${
+                      className={`rounded-md px-2.5 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
                         viewOverlayMode === "graded"
                           ? "bg-[var(--brand)] text-white"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -196,7 +201,7 @@ export function PaperInspectionDrawer({
                       type="button"
                       aria-pressed={viewOverlayMode === "clean"}
                       onClick={() => setViewOverlayMode("clean")}
-                      className={`rounded-md px-2.5 py-1 transition-colors ${
+                      className={`rounded-md px-2.5 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${
                         viewOverlayMode === "clean"
                           ? "bg-[var(--brand)] text-white"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -258,11 +263,7 @@ export function PaperInspectionDrawer({
                   variant="secondary"
                   size="sm"
                   disabled={regradingId === paper.id}
-                  onClick={() => {
-                    setEditingAnswers(false);
-                    setAnswerDraft({});
-                    onRequestRescan(paper);
-                  }}
+                  onClick={() => requestExitAnswerEdit("rescan")}
                 >
                   {regradingId === paper.id ? "Re-scanning..." : "Re-scan"}
                 </Button>
@@ -270,78 +271,89 @@ export function PaperInspectionDrawer({
               {viewOverlayMode === "graded" && <GradedOverlayLegend />}
             </div>
 
-            {viewImageUrl ? (
-              <div className="flex justify-center overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-2">
-                <div className="relative inline-block">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={viewImageUrl}
-                    alt={
-                      paper.nameText
-                        ? `Scan for ${paper.nameText}`
-                        : "Graded answer sheet"
-                    }
-                    className="block max-h-[68vh] w-auto max-w-full"
-                  />
-                  {viewOverlayMode === "graded" &&
-                    paper.answers.length === quiz.answerKey.length && (
-                      <GradedSheetOverlay
-                        answerKey={resolvedViewKey.answerKey}
-                        points={resolvedViewKey.points}
-                        questionRules={resolvedViewKey.questionRules}
-                        keyVersion={paper.keyVersion ?? resolvedViewKey.version}
-                        showKeyVersion={viewShowKeyVersion}
-                        answers={paper.answers}
-                        flags={paper.flags}
-                        corrections={
-                          editingAnswers
-                            ? { ...paper.corrections, ...answerDraft }
-                            : paper.corrections
-                        }
-                      />
-                    )}
-                </div>
-              </div>
-            ) : (
-              <p className="text-sm text-[var(--text-muted)]">
-                Aligned scan image unavailable.
-              </p>
-            )}
-
-            {editingAnswers &&
-              paper.answers.length === quiz.answerKey.length && (
-                <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold text-[var(--text-primary)]">
-                        Edit student answers
-                      </p>
-                      <p className="text-[0.6875rem] text-[var(--text-secondary)]">
-                        Override any scanned bubble and save to rescore.
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={savingAnswers}
-                        onClick={() => requestExitAnswerEdit("done")}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={
-                          savingAnswers || Object.keys(answerDraft).length === 0
-                        }
-                        onClick={() => void handleSaveManualAnswers(paper)}
-                      >
-                        {savingAnswers ? "Saving..." : "Save answers"}
-                      </Button>
-                    </div>
+            <div
+              className={
+                editingAnswers
+                  ? "grid items-start gap-4 lg:grid-cols-2"
+                  : "space-y-3"
+              }
+            >
+              {viewImageUrl ? (
+                <div className="flex justify-center overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-2 lg:sticky lg:top-0">
+                  <div className="relative inline-block">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={viewImageUrl}
+                      alt={
+                        paper.nameText
+                          ? `Scan for ${paper.nameText}`
+                          : "Graded answer sheet"
+                      }
+                      decoding="async"
+                      className="block max-h-[68vh] w-auto max-w-full"
+                    />
+                    {viewOverlayMode === "graded" &&
+                      paper.answers.length === quiz.answerKey.length && (
+                        <GradedSheetOverlay
+                          answerKey={resolvedViewKey.answerKey}
+                          points={resolvedViewKey.points}
+                          questionRules={resolvedViewKey.questionRules}
+                          keyVersion={
+                            paper.keyVersion ?? resolvedViewKey.version
+                          }
+                          showKeyVersion={viewShowKeyVersion}
+                          answers={paper.answers}
+                          flags={paper.flags}
+                          corrections={
+                            editingAnswers
+                              ? { ...paper.corrections, ...answerDraft }
+                              : paper.corrections
+                          }
+                        />
+                      )}
                   </div>
-                  <div className="max-h-[42vh] divide-y divide-[var(--border-hairline)] overflow-y-auto rounded-lg border border-[var(--border-hairline)]">
+                </div>
+              ) : (
+                <p className="text-sm text-[var(--text-muted)]">
+                  Aligned scan image unavailable.
+                </p>
+              )}
+
+              {editingAnswers &&
+                paper.answers.length === quiz.answerKey.length && (
+                  <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-[var(--text-primary)]">
+                          Edit student answers
+                        </p>
+                        <p className="text-[0.6875rem] text-[var(--text-secondary)]">
+                          Override any scanned bubble and save to rescore.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={savingAnswers}
+                          onClick={() => requestExitAnswerEdit("done")}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={
+                            savingAnswers ||
+                            Object.keys(answerDraft).length === 0
+                          }
+                          onClick={() => void handleSaveManualAnswers(paper)}
+                        >
+                          {savingAnswers ? "Saving..." : "Save answers"}
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="max-h-[60vh] divide-y divide-[var(--border-hairline)] overflow-y-auto rounded-lg border border-[var(--border-hairline)]">
                     {paper.answers.map((_, idx) => {
                       const qNum = idx + 1;
                       const resolvedEff = resolveEffectiveChoice(
@@ -394,7 +406,7 @@ export function PaperInspectionDrawer({
                                       };
                                     })
                                   }
-                                  className={`min-h-7 min-w-7 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors ${
+                                  className={`min-h-7 min-w-7 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10 ${
                                     selected
                                       ? "border-[var(--brand)] bg-[var(--brand)] text-white"
                                       : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
@@ -411,6 +423,7 @@ export function PaperInspectionDrawer({
                   </div>
                 </div>
               )}
+            </div>
           </div>
         )}
       </Drawer>
@@ -426,6 +439,10 @@ export function PaperInspectionDrawer({
           setDiscardAnswersAction(null);
           if (action === "close") {
             onClose();
+          } else if (action === "rescan") {
+            setEditingAnswers(false);
+            setAnswerDraft({});
+            if (paper) onRequestRescan(paper);
           } else {
             setEditingAnswers(false);
             setAnswerDraft({});
