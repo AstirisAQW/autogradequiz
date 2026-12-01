@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useId, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { Button } from "./Button";
 
 export interface DrawerProps {
   open: boolean;
   title: string;
   subtitle?: string;
+  wide?: boolean;
   onClose: () => void;
   children: ReactNode;
 }
@@ -15,23 +18,18 @@ export function Drawer({
   open,
   title,
   subtitle,
+  wide = false,
   onClose,
   children,
 }: DrawerProps) {
   const titleId = useId();
+  const panelRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  useFocusTrap(panelRef, open, { onEscape: onClose });
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -42,7 +40,9 @@ export function Drawer({
       }}
     >
       <aside
-        className="flex h-full w-full max-w-lg flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+        ref={panelRef}
+        tabIndex={-1}
+        className={`flex h-full w-full ${wide ? "max-w-4xl" : "max-w-lg"} flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-surface)] focus:outline-none`}
       >
         <div className="flex items-start justify-between gap-4 border-b border-[var(--border-hairline)] px-6 py-4">
           <div>
@@ -58,14 +58,18 @@ export function Drawer({
               </p>
             )}
           </div>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close drawer">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+            aria-label="Close drawer"
+          >
             Close
           </Button>
         </div>
-        <div className="flex-1 overflow-y-auto p-6">
-          {children}
-        </div>
+        <div className="flex-1 overflow-y-auto p-6">{children}</div>
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }
