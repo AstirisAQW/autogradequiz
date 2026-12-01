@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FolderGate } from "@/components/FolderGate";
 import { FolderSwitcher } from "@/components/FolderSwitcher";
 import { Button } from "@/components/ui/Button";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
   DocumentIcon,
   MenuIcon,
@@ -27,6 +28,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     workspaceStore.getSessionVersion(),
   );
   const [mobileOpen, setMobileOpen] = useState(false);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+
+  useFocusTrap(sidebarRef, mobileOpen && workspaceSummary !== null, {
+    onEscape: () => setMobileOpen(false),
+  });
 
   const checkHealth = useCallback(() => {
     getHealth()
@@ -35,8 +41,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   const syncWorkspaceState = useCallback(() => {
-    setWorkspaceSummary(workspaceStore.getSummary());
+    const nextSummary = workspaceStore.getSummary();
+    setWorkspaceSummary(nextSummary);
     setSessionVersion(workspaceStore.getSessionVersion());
+    if (nextSummary === null) {
+      setMobileOpen(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -84,7 +94,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     healthy === false ? (
       <div
         role="alert"
-        className="border-b border-amber-700/25 bg-[var(--warning-bg)] px-5 py-2.5 text-[0.8125rem] text-[var(--warning-text)] lg:px-12"
+        className="border-b border-[var(--warning-border)] bg-[var(--warning-bg)] px-5 py-2.5 text-[0.8125rem] text-[var(--warning-text)] lg:px-12"
       >
         <div className="mx-auto flex w-full max-w-[1160px] flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-medium">
@@ -147,7 +157,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ];
 
   return (
-    <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
+    <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] lg:grid lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[var(--brand)] focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:outline-2 focus:outline-offset-2 focus:outline-white"
+      >
+        Skip to main content
+      </a>
+
       {mobileOpen && (
         <div
           aria-hidden="true"
@@ -157,9 +174,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       <aside
+        ref={sidebarRef}
+        tabIndex={-1}
         aria-label="Primary navigation"
-        className={`fixed inset-y-0 left-0 z-40 w-[256px] bg-[var(--sidebar-bg)] text-white transition-transform duration-150 lg:static lg:w-auto lg:translate-x-0 ${
-          mobileOpen ? "translate-x-0 shadow-xl" : "-translate-x-full"
+        className={`fixed inset-y-0 left-0 z-40 w-[256px] bg-[var(--sidebar-bg)] text-white transition-transform duration-150 motion-reduce:transition-none focus:outline-none lg:visible lg:static lg:w-auto lg:translate-x-0 ${
+          mobileOpen
+            ? "visible translate-x-0 shadow-xl"
+            : "max-lg:invisible -translate-x-full"
         }`}
       >
         <div className="sticky top-0 flex h-screen flex-col gap-4 overflow-y-auto overflow-x-hidden px-3 py-4">
@@ -201,7 +222,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {item.badge > 0 && (
                   <span
                     aria-label={`${item.badge} ${item.badge === 1 ? "paper needs" : "papers need"} review`}
-                    className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--gold)] px-1.5 text-[0.6875rem] font-bold text-zinc-900 tabular-nums"
+                    className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--gold)] px-1.5 text-[0.6875rem] font-bold text-[var(--text-primary)] tabular-nums"
                   >
                     {item.badge}
                   </span>
@@ -221,24 +242,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   ["50Q", "50q_a4"],
                   ["100Q", "100q_a4"],
                 ] as const
-              ).map(([label, tid]) => (
-                <a
-                  key={tid}
-                  href={templatePdfUrl(tid)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-8 items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2 py-1 text-xs font-medium text-white transition-colors hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                >
-                  {label}
-                </a>
-              ))}
+              ).map(([label, tid]) =>
+                healthy === false ? (
+                  <span
+                    key={tid}
+                    aria-disabled="true"
+                    title="Start the optical reader to download printable PDF sheets"
+                    className="inline-flex min-h-8 cursor-not-allowed items-center justify-center rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs font-medium text-white/45"
+                  >
+                    {label}
+                  </span>
+                ) : (
+                  <a
+                    key={tid}
+                    href={templatePdfUrl(tid)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-8 items-center justify-center rounded-lg border border-white/15 bg-white/10 px-2 py-1 text-xs font-medium text-white transition-colors hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white [@media(pointer:coarse)]:min-h-10"
+                  >
+                    {label}
+                  </a>
+                ),
+              )}
             </div>
           </div>
         </div>
       </aside>
 
       <div className="min-w-0">
-        <div className="sticky top-0 z-20 flex items-center gap-3 bg-[var(--sidebar-bg)] px-4 py-2.5 text-white lg:hidden">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 bg-[var(--sidebar-bg)] px-4 text-white lg:hidden">
           <button
             type="button"
             aria-label="Open navigation menu"
@@ -249,22 +281,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <MenuIcon />
           </button>
           <span className="truncate font-semibold">{activeName}</span>
-          {isDirty && (
-            <span className="ml-auto rounded-full bg-[var(--gold)] px-2 py-0.5 text-[0.6875rem] font-semibold text-zinc-900">
-              Unsaved
-            </span>
-          )}
-        </div>
+          <button
+            type="button"
+            aria-label={
+              isDirty ? "Save unsaved workspace changes" : "Save workspace"
+            }
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent("agq:save-workspace"))
+            }
+            className={`ml-auto inline-flex min-h-9 items-center rounded-lg px-3 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white [@media(pointer:coarse)]:min-h-11 ${
+              isDirty
+                ? "bg-[var(--gold)] text-[var(--text-primary)] hover:brightness-95"
+                : "border border-white/20 bg-white/10 text-white hover:bg-white/20"
+            }`}
+          >
+            {isDirty ? "Save (unsaved)" : "Save"}
+          </button>
+        </header>
 
         {offlineBanner}
 
         <main
+          id="main-content"
+          tabIndex={-1}
           key={sessionVersion}
-          className={`mx-auto w-full ${
+          className={`mx-auto w-full focus:outline-none ${
             pathname.startsWith("/review")
               ? "max-w-[1200px]"
               : "max-w-[980px]"
-          } px-5 py-7 lg:px-10 lg:py-8`}
+          } px-5 py-7 lg:px-6 lg:py-8 xl:px-10`}
         >
           {children}
         </main>

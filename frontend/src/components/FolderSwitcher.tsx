@@ -32,6 +32,8 @@ export function FolderSwitcher({
   const router = useRouter();
   const { push: pushToast } = useToast();
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const menuListRef = useRef<HTMLDivElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const canPickFolder = useCanPickFolder();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -53,13 +55,52 @@ export function FolderSwitcher({
 
   useEffect(() => {
     if (!menuOpen) return;
+    const firstItem = menuListRef.current?.querySelector<HTMLButtonElement>(
+      '[role="menuitem"]:not([disabled])',
+    );
+    firstItem?.focus();
+
     function onPointerDown(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
       }
     }
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMenuOpen(false);
+        triggerBtnRef.current?.focus();
+        return;
+      }
+      if (e.key === "Tab") {
+        setMenuOpen(false);
+        return;
+      }
+      if (
+        e.key !== "ArrowDown" &&
+        e.key !== "ArrowUp" &&
+        e.key !== "Home" &&
+        e.key !== "End"
+      ) {
+        return;
+      }
+      const items = Array.from(
+        menuListRef.current?.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]:not([disabled])',
+        ) ?? [],
+      );
+      if (items.length === 0) return;
+      e.preventDefault();
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === "Home") {
+        items[0].focus();
+      } else if (e.key === "End") {
+        items[items.length - 1].focus();
+      } else if (e.key === "ArrowDown") {
+        items[(idx + 1 + items.length) % items.length].focus();
+      } else {
+        items[(idx - 1 + items.length) % items.length].focus();
+      }
     }
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -68,6 +109,26 @@ export function FolderSwitcher({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [menuOpen]);
+
+  const saveActionRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    function onGlobalKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveActionRef.current();
+      }
+    }
+    function onExternalSave() {
+      saveActionRef.current();
+    }
+    window.addEventListener("keydown", onGlobalKeyDown);
+    window.addEventListener("agq:save-workspace", onExternalSave);
+    return () => {
+      window.removeEventListener("keydown", onGlobalKeyDown);
+      window.removeEventListener("agq:save-workspace", onExternalSave);
+    };
+  }, []);
 
   const activeName = summary.name;
   const linkedFolderName = summary.linkedFolderName ?? null;
@@ -105,11 +166,11 @@ export function FolderSwitcher({
     }
   }
 
-  async function handleSaveToFolder(chooseNewFolder = false) {
-    if (savingFolder) return;
+  async function handleSaveToFolder(chooseNewFolder = false): Promise<boolean> {
+    if (savingFolder) return false;
     if (!canPickFolder) {
       handleSaveWorkspaceJson();
-      return;
+      return true;
     }
     setMenuOpen(false);
     setSavingFolder(true);
@@ -120,22 +181,30 @@ export function FolderSwitcher({
         ? await pickWorkspaceDirectory()
         : undefined;
       if (needsPicker && !targetDir) {
-        return;
+        return false;
       }
       const saved = await workspaceStore.saveToLinkedFolder(
         targetDir ?? undefined,
       );
       onWorkspaceUpdated();
       pushToast(`Saved workspace to folder "${saved.folderName}".`, "success");
+      return true;
     } catch (err) {
       pushToast(
         getErrorMessage(err, "Could not save workspace to folder."),
         "error",
       );
+      return false;
     } finally {
       setSavingFolder(false);
     }
   }
+
+  useEffect(() => {
+    saveActionRef.current = () => {
+      void handleSaveToFolder(!linkedFolderName);
+    };
+  });
 
   async function handleOpenFolderAction() {
     if (!canPickFolder) {
@@ -241,16 +310,10 @@ export function FolderSwitcher({
   const saveButtonLabel = savingFolder
     ? "Saving..."
     : !canPickFolder
-      ? isDirty
-        ? "Save workspace.json*"
-        : "Save workspace.json"
+      ? "Save workspace"
       : linkedFolderName
-        ? isDirty
-          ? "Save to folder*"
-          : "Save to folder"
-        : isDirty
-          ? "Save to folder...*"
-          : "Save to folder...";
+        ? "Save to folder"
+        : "Save to folder...";
 
   return (
     <>
@@ -264,6 +327,8 @@ export function FolderSwitcher({
         }}
         type="file"
         multiple
+        tabIndex={-1}
+        aria-hidden="true"
         onChange={(e) => void handleFolderFilesSelected(e)}
         className="sr-only"
       />
@@ -273,6 +338,7 @@ export function FolderSwitcher({
         className="relative space-y-1.5 rounded-xl border border-white/15 bg-[var(--sidebar-surface)] p-1.5"
       >
         <button
+          ref={triggerBtnRef}
           type="button"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
@@ -292,7 +358,7 @@ export function FolderSwitcher({
               <span className="flex items-center gap-1.5 text-[0.6875rem] leading-tight text-white/70">
                 <span>{linkedFolderName ? "Folder" : "Workspace"}</span>
                 {isDirty && (
-                  <span className="rounded bg-[var(--gold)] px-1 py-0.2 text-[0.625rem] font-bold text-zinc-900">
+                  <span className="rounded bg-[var(--gold)] px-1 py-0.5 text-[0.625rem] font-bold text-[var(--text-primary)]">
                     Unsaved
                   </span>
                 )}
@@ -313,7 +379,7 @@ export function FolderSwitcher({
           onClick={() => void handleSaveToFolder(!linkedFolderName)}
           className={`flex min-h-8 w-full items-center justify-center rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60 ${
             isDirty
-              ? "bg-[var(--gold)] text-zinc-900 hover:brightness-95"
+              ? "bg-[var(--gold)] text-[var(--text-primary)] hover:brightness-95"
               : "border border-white/15 bg-white/10 text-white hover:bg-white/20"
           }`}
         >
@@ -322,6 +388,7 @@ export function FolderSwitcher({
 
         {menuOpen && (
           <div
+            ref={menuListRef}
             role="menu"
             className="absolute inset-x-0 z-50 mt-1 flex w-full flex-col gap-0.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1 text-[var(--text-primary)] shadow-lg"
           >
@@ -335,36 +402,25 @@ export function FolderSwitcher({
             </div>
             <div className="mx-1 my-0.5 h-px bg-[var(--border-hairline)]" />
 
-            <button
-              type="button"
-              role="menuitem"
-              disabled={savingFolder}
-              onClick={() => void handleSaveToFolder(!linkedFolderName)}
-              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-semibold text-[var(--brand-text)] hover:bg-[var(--bg-subtle)]"
-            >
-              {!canPickFolder
-                ? "Save workspace.json"
-                : linkedFolderName
-                  ? "Save to folder"
-                  : "Save to folder..."}
-            </button>
             {canPickFolder && linkedFolderName && (
-              <button
-                type="button"
-                role="menuitem"
-                disabled={savingFolder}
-                onClick={() => void handleSaveToFolder(true)}
-                className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-              >
-                Save to another folder...
-              </button>
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={savingFolder}
+                  onClick={() => void handleSaveToFolder(true)}
+                  className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] focus-visible:bg-[var(--bg-subtle)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--brand)]"
+                >
+                  Save to another folder...
+                </button>
+                <div className="mx-1 my-0.5 h-px bg-[var(--border-hairline)]" />
+              </>
             )}
-            <div className="mx-1 my-0.5 h-px bg-[var(--border-hairline)]" />
             <button
               type="button"
               role="menuitem"
               onClick={() => requestReplaceAction("open-folder")}
-              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] focus-visible:bg-[var(--bg-subtle)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--brand)]"
             >
               Open folder
             </button>
@@ -372,7 +428,7 @@ export function FolderSwitcher({
               type="button"
               role="menuitem"
               onClick={() => requestReplaceAction("new")}
-              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] focus-visible:bg-[var(--bg-subtle)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--brand)]"
             >
               New workspace
             </button>
@@ -386,7 +442,7 @@ export function FolderSwitcher({
                 setRenameError(null);
                 setRenameOpen(true);
               }}
-              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] focus-visible:bg-[var(--bg-subtle)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--brand)]"
             >
               Rename workspace
             </button>
@@ -397,7 +453,7 @@ export function FolderSwitcher({
                 setMenuOpen(false);
                 setGuideOpen(true);
               }}
-              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] focus-visible:bg-[var(--bg-subtle)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--brand)]"
             >
               Folder guide
             </button>
@@ -406,7 +462,7 @@ export function FolderSwitcher({
               type="button"
               role="menuitem"
               onClick={() => requestReplaceAction("close")}
-              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+              className="block w-full rounded-lg px-2.5 py-2 text-left text-[0.8125rem] font-medium text-[var(--danger)] hover:bg-[var(--danger-bg)] focus-visible:bg-[var(--danger-bg)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--danger)]"
             >
               Close workspace
             </button>
@@ -419,8 +475,8 @@ export function FolderSwitcher({
         title="New workspace"
         description={
           canPickFolder
-            ? "Starts a clean in-memory workspace. Click Save to folder whenever you want to write it to disk."
-            : "Starts a clean in-memory workspace. Click Save workspace.json whenever you want to save it into your folder."
+            ? "Starts a blank grading workspace. Click Save to folder whenever you want to save it on your computer."
+            : "Starts a blank grading workspace. Click Save workspace.json whenever you want to download it into your folder."
         }
         hideFooter
         onClose={() => {
@@ -526,16 +582,48 @@ export function FolderSwitcher({
       <Dialog
         open={discardAction !== null}
         title="You have unsaved changes"
-        description={`"${activeName}" has changes that have not been saved yet. Continuing will discard them from memory.`}
-        confirmLabel="Discard and continue"
-        confirmVariant="danger"
-        onConfirm={() => {
-          const action = discardAction;
-          setDiscardAction(null);
-          if (action) executeReplaceAction(action);
-        }}
+        description={`"${activeName}" has changes that have not been saved yet.`}
+        hideFooter
+        busy={savingFolder}
         onClose={() => setDiscardAction(null)}
-      />
+      >
+        <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+          <Button
+            variant="secondary"
+            disabled={savingFolder}
+            onClick={() => setDiscardAction(null)}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            disabled={savingFolder}
+            onClick={() => {
+              const action = discardAction;
+              setDiscardAction(null);
+              if (action) executeReplaceAction(action);
+            }}
+          >
+            Discard and continue
+          </Button>
+          <Button
+            variant="primary"
+            disabled={savingFolder}
+            onClick={() => {
+              const action = discardAction;
+              void (async () => {
+                const ok = await handleSaveToFolder(!linkedFolderName);
+                if (ok) {
+                  setDiscardAction(null);
+                  if (action) executeReplaceAction(action);
+                }
+              })();
+            }}
+          >
+            {savingFolder ? "Saving..." : "Save and continue"}
+          </Button>
+        </div>
+      </Dialog>
 
       <WorkspaceGuideDialog
         open={guideOpen}

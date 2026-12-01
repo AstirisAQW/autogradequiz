@@ -115,8 +115,8 @@ export function FolderGate({ onWorkspaceReady }: FolderGateProps) {
       <div className="space-y-1.5 text-center">
         <h1>AutoGradeQuiz</h1>
         <p className="text-sm text-[var(--text-secondary)]">
-          Open a local workspace folder on your computer, or start a fresh
-          workspace and save it when you are ready.
+          Open a grading folder on your computer, or start a new workspace and
+          save it when you are ready.
         </p>
       </div>
 
@@ -130,6 +130,8 @@ export function FolderGate({ onWorkspaceReady }: FolderGateProps) {
         }}
         type="file"
         multiple
+        tabIndex={-1}
+        aria-hidden="true"
         onChange={(e) => void handleFolderFilesSelected(e)}
         className="sr-only"
       />
@@ -137,31 +139,11 @@ export function FolderGate({ onWorkspaceReady }: FolderGateProps) {
       <div className="grid gap-4 sm:grid-cols-2">
         <Card className="flex flex-col justify-between gap-4">
           <div className="space-y-1.5">
-            <h2>Open workspace folder</h2>
+            <h2>Open grading folder</h2>
             <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-              {canPickFolder ? (
-                <>
-                  Open an existing AutoGradeQuiz folder (containing{" "}
-                  <code className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 text-[0.7rem]">
-                    workspace.json
-                  </code>
-                  ) or an empty folder on your computer to save directly on
-                  click.
-                </>
-              ) : (
-                <>
-                  Open an existing AutoGradeQuiz folder (containing{" "}
-                  <code className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 text-[0.7rem]">
-                    workspace.json
-                  </code>
-                  ) on your computer. When saving in Firefox or Safari,
-                  AutoGradeQuiz downloads an updated{" "}
-                  <code className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 text-[0.7rem]">
-                    workspace.json
-                  </code>{" "}
-                  for your folder.
-                </>
-              )}
+              {canPickFolder
+                ? "Pick an existing grading folder or a new empty folder on your computer. Your classes, rosters, quizzes, and grades save directly into it when you click Save."
+                : "Pick an existing grading folder on your computer to load your classes, rosters, quizzes, and grades. When saving in Firefox or Safari, AutoGradeQuiz downloads an updated workspace.json for your folder."}
             </p>
           </div>
           <Button
@@ -234,18 +216,17 @@ export function FolderGate({ onWorkspaceReady }: FolderGateProps) {
         </div>
         <ul className="list-disc space-y-1 pl-5 text-xs leading-relaxed text-[var(--text-secondary)]">
           <li>
-            <strong>No server storage:</strong> Uploaded scans (including
-            student names and IDs) are sent temporarily to the optical reader
-            server to read bubbles and header text, then immediately discarded.
-            Neither images nor OCR text are stored or logged on the server.
+            <strong>Nothing stored online:</strong> Answer sheet images are read
+            and immediately discarded. No student names, IDs, or scans are saved
+            or logged on any server.
           </li>
           <li>
-            <strong>No autosave:</strong> This site never writes to your
-            computer automatically. Click{" "}
+            <strong>Manual save only:</strong> AutoGradeQuiz never writes to
+            your computer automatically. Click{" "}
             <strong>
               {canPickFolder ? "Save to folder" : "Save workspace.json"}
             </strong>{" "}
-            whenever you want to save your workspace.
+            (or press <kbd className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-1 py-0.5 font-mono text-[0.6875rem]">Ctrl+S</kbd>) whenever you want to save.
           </li>
         </ul>
       </Card>
