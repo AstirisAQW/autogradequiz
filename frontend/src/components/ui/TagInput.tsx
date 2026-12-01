@@ -52,7 +52,7 @@ export function TagInput({
                 type="button"
                 aria-label={`Remove tag ${tag}`}
                 onClick={() => removeTag(tag)}
-                className="ml-0.5 rounded-full px-1 text-[var(--text-muted)] hover:bg-black/10 hover:text-[var(--text-primary)]"
+                className="ml-0.5 inline-flex min-h-6 min-w-6 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-black/10 hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
               >
                 ×
               </button>
@@ -94,7 +94,7 @@ export function TagInput({
               key={sug}
               type="button"
               onClick={() => addTag(sug)}
-              className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[0.6875rem] text-[var(--text-secondary)] hover:border-[var(--brand)] hover:text-[var(--brand-text)]"
+              className="min-h-6 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[0.6875rem] text-[var(--text-secondary)] hover:border-[var(--brand)] hover:text-[var(--brand-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] [@media(pointer:coarse)]:min-h-10"
             >
               + {sug}
             </button>

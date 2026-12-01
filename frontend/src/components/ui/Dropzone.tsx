@@ -69,6 +69,8 @@ export function Dropzone({
         accept={accept}
         multiple={multiple}
         disabled={disabled}
+        tabIndex={-1}
+        aria-hidden="true"
         onChange={(e) => handleFileList(e.target.files)}
         className="sr-only"
       />
