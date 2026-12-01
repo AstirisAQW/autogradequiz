@@ -11,7 +11,7 @@ import { StatisticsTab } from "@/components/quiz/StatisticsTab";
 import { TagReportTab } from "@/components/quiz/TagReportTab";
 import { ActionMenu } from "@/components/ui/ActionMenu";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { SelectInput } from "@/components/ui/Field";
@@ -353,8 +353,8 @@ export default function QuizDetailPage() {
         description="This quiz may have been deleted or does not exist in this folder."
         nextStep="Return to Quizzes to open or create a quiz."
         action={
-          <Link href="/">
-            <Button variant="primary">All quizzes</Button>
+          <Link href="/" className={buttonClasses({ variant: "primary" })}>
+            All quizzes
           </Link>
         }
       />
@@ -374,13 +374,14 @@ export default function QuizDetailPage() {
 
   const provisionalBanner =
     visiblePapers.length > 0 && needsReviewCount > 0 ? (
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-700/25 bg-[var(--warning-bg)] px-4 py-3 text-[0.8125rem]">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-[0.8125rem]">
         <div className="flex items-center gap-2.5 font-medium text-[var(--warning-text)] tabular-nums">
           <WarningIcon />
           <span>
             {needsReviewCount} of {visiblePapers.length}{" "}
-            {visiblePapers.length === 1 ? "paper needs" : "papers need"} review,
-            so all figures are provisional.
+            {visiblePapers.length === 1 ? "paper" : "papers"}{" "}
+            {needsReviewCount === 1 ? "needs" : "need"} review, so all figures
+            are provisional.
           </span>
         </div>
         <Link
@@ -399,6 +400,8 @@ export default function QuizDetailPage() {
         type="file"
         accept="image/png,image/jpeg"
         multiple
+        tabIndex={-1}
+        aria-hidden="true"
         onChange={handleHeaderUploadFileChange}
         className="sr-only"
       />

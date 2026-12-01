@@ -127,14 +127,14 @@ export function StatisticsTab({
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card padded={false} className="overflow-hidden">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <Card padded={false} className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
               <thead className="border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-secondary)]">
                 <tr>
-                  <th className="px-4 py-2.5 text-left">Metric</th>
-                  <th className="px-4 py-2.5 text-right">Points</th>
-                  <th className="px-4 py-2.5 text-right">Percent</th>
+                  <th scope="col" className="px-4 py-2.5 text-left">Metric</th>
+                  <th scope="col" className="px-4 py-2.5 text-right">Points</th>
+                  <th scope="col" className="px-4 py-2.5 text-right">Percent</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -161,19 +161,31 @@ export function StatisticsTab({
               {stats.buckets.map((bucket) => (
                 <div key={bucket.label} className="space-y-1">
                   <div className="flex items-center justify-between text-[0.8125rem]">
-                    <span className="text-[var(--text-primary)] tabular-nums">
+                    <span
+                      className={`tabular-nums ${
+                        bucket.count === 0
+                          ? "text-[var(--text-muted)]"
+                          : "font-medium text-[var(--text-primary)]"
+                      }`}
+                    >
                       {bucket.label}
                     </span>
-                    <span className="text-[var(--text-secondary)] tabular-nums">
+                    <span
+                      className={`tabular-nums ${
+                        bucket.count === 0
+                          ? "text-[var(--text-muted)]"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
                       {bucket.count} {bucket.count === 1 ? "paper" : "papers"} (
                       {bucket.pctOfClass.toFixed(0)}%)
                     </span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
                     <div
-                      className="h-full rounded-full bg-[var(--brand)] transition-[width]"
+                      className="h-full origin-left rounded-full bg-[var(--brand)] transition-transform duration-300 motion-reduce:transition-none"
                       style={{
-                        width: `${bucket.count > 0 ? Math.max(bucket.pctOfClass, 4) : 0}%`,
+                        transform: `scaleX(${bucket.count > 0 ? Math.max(bucket.pctOfClass, 4) / 100 : 0})`,
                       }}
                     />
                   </div>

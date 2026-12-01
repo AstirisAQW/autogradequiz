@@ -166,7 +166,7 @@ export function ItemAnalysisTab({
 
     return (
       <div className="space-y-4">
-        {availableVersions.length > 1 && (
+        {availableVersions.length > 1 && keyVersionFilter !== "all" && (
           <div className="flex items-center gap-2">
             <label
               htmlFor="item-analysis-key-version"
@@ -337,7 +337,7 @@ export function ItemAnalysisTab({
                           className="inline-flex items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)]"
                         >
                           <span
-                            className={`inline-flex shrink-0 text-[var(--text-muted)] transition-transform ${
+                            className={`inline-flex shrink-0 text-[var(--text-muted)] transition-transform motion-reduce:transition-none ${
                               isExpanded ? "rotate-0" : "-rotate-90"
                             }`}
                           >
@@ -434,7 +434,7 @@ export function ItemAnalysisTab({
                                         className={`h-full rounded-full ${
                                           bucket.isKeyChoice
                                             ? "bg-[var(--brand)]"
-                                            : "bg-zinc-500"
+                                            : "bg-[var(--text-muted)]"
                                         }`}
                                         style={{ width: `${widthPct}%` }}
                                       />

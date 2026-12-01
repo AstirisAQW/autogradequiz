@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 
 interface ConfirmationGateProps {
@@ -46,22 +46,26 @@ export function ConfirmationGate({
         </div>
       </div>
 
-      {unconfirmedCount > 0 ? (
-        <div>
-          <Link href={`/review?quiz_id=${quizId}`}>
-            <Button variant="primary">
-              Review {unconfirmedCount}{" "}
-              {unconfirmedCount === 1 ? "paper" : "papers"}
-            </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        {unconfirmedCount > 0 && (
+          <Link
+            href={`/review?quiz_id=${quizId}`}
+            className={buttonClasses({ variant: "primary" })}
+          >
+            Review {unconfirmedCount}{" "}
+            {unconfirmedCount === 1 ? "paper" : "papers"}
           </Link>
-        </div>
-      ) : onUploadPapers ? (
-        <div>
-          <Button variant="primary" onClick={onUploadPapers}>
-            Upload papers
-          </Button>
-        </div>
-      ) : null}
+        )}
+        {onUploadPapers &&
+          (unconfirmedCount === 0 || confirmed + unconfirmedCount < needed) && (
+            <Button
+              variant={unconfirmedCount > 0 ? "secondary" : "primary"}
+              onClick={onUploadPapers}
+            >
+              Upload papers
+            </Button>
+          )}
+      </div>
     </Card>
   );
 }
